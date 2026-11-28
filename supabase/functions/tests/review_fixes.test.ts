@@ -143,3 +143,38 @@ Deno.test("pacing: among equally-good providers the least-used recently goes fir
   });
   assertEquals(called[0], "gemini");
 });
+
+Deno.test("busy model (503 high demand) is backed off briefly; provider is not paused", async () => {
+  const db = bdb({ ai_provider_state: [{ provider: "groq", disabled_until: null, consecutive_failures: 2 }] });
+  const r = await callAI(asDb(db), base, {
+    providers: [P], sleep: noSleep, notify: okNotify, now: () => new Date("2026-11-29T10:00:00Z"),
+    complete: (_p, m) => Promise.resolve(m === "m1"
+      ? { ok: false, cls: "model_unavailable", reason: "HTTP 503 high demand", httpStatus: 503, latencyMs: 1 } as CompletionResult : OK),
+  });
+  assert(r.ok);
+  assertEquals(db.rows("ai_provider_state").find((s) => s.provider === "groq")?.disabled_until ?? null, null);
+  const m1 = db.rows("ai_model").find((x) => x.model_id === "m1")!;
+  assert(String(m1.disabled_until) > "2026-11-29T10:04:00" && String(m1.disabled_until) < "2026-11-29T11:00:00");
+});
+Deno.test("empty/invalid completion backs off that model, not the provider", async () => {
+  const db = bdb();
+  await callAI(asDb(db), base, {
+    providers: [P], sleep: noSleep, now: () => new Date("2026-11-29T10:00:00Z"),
+    complete: (_p, m) => Promise.resolve(m === "m1" ? { ok: false, cls: "invalid_output", reason: "empty completion", latencyMs: 1 } as CompletionResult : OK),
+  });
+  assertEquals(db.rows("ai_provider_state").find((s) => s.provider === "groq")?.consecutive_failures ?? 0, 0);
+  assert(db.rows("ai_model").find((x) => x.model_id === "m1")?.disabled_until);
+});
+Deno.test("writer retry is told exactly what was wrong last time", async () => {
+  const db = new FakeDb({
+    topic: [{ id: "t1", slug: "s", name: "S", field: "qa", concepts: ["c"], status: "active" }],
+    lesson: [],
+    ai_job: [{ id: "j1", kind: "bank_lesson", topic_id: "t1", level: "intermediate", state: "write", attempts: 1,
+      last_error: "lesson invalid at steps.0.text: read step must be <= 60 words" }],
+  });
+  let prompt = "";
+  await advanceJob(asDb(db), db.rows("ai_job")[0] as unknown as AiJob, {
+    callAI: (_d, req) => ((prompt = req.messages.map((m) => m.content).join("\n")), Promise.resolve({ ok: false, reason: "no_budget", attempts: [] })),
+  });
+  assert(prompt.includes("read step must be <= 60 words"), "previous validation error fed back");
+});

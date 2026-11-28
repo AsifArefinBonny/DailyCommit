@@ -110,6 +110,7 @@ async function step(db: Db, job: AiJob, deps: PipelineDeps): Promise<{ state: Jo
           topicName: t.name, field: t.field, concepts: t.concepts ?? [], level: job.level,
           avoidTitles: ((recent ?? []) as { title: string }[]).map((x) => x.title),
           customRequest: job.custom_topic_text ?? undefined,
+          previousError: job.attempts > 0 && job.last_error?.startsWith("lesson invalid") ? job.last_error : undefined,
         }),
       });
       if (!r.ok) return aiFailed(r);

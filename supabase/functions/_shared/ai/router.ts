@@ -45,6 +45,7 @@ const MIN_CALL_MS = 5_000;
 /** Stay below this fraction of a provider's per-minute limit. */
 const PACE_FRACTION = 0.8;
 const RATE_LIMIT_BACKOFF_MS = 3 * 60_000;
+const MODEL_TROUBLE_BACKOFF_MS = 10 * 60_000;
 const MAX_INLINE_WAIT_SEC = 10;
 const DISABLE_AFTER_FAILURES = 3;
 
@@ -216,10 +217,11 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
       });
       continue;
     }
-    if (r.cls === "rate_limited") {
-      // back this model off briefly (limits are often per model) and try the next one
+    if (r.cls === "rate_limited" || r.cls === "model_unavailable" || r.cls === "invalid_output") {
+      // model-level trouble (busy, overloaded, empty reply): back this model off and try the next one
+      const backoff = r.cls === "rate_limited" ? RATE_LIMIT_BACKOFF_MS : MODEL_TROUBLE_BACKOFF_MS;
       await db.from("ai_model").upsert(
-        { provider: c.p.id, model_id: c.m.id, disabled_until: new Date(now().getTime() + RATE_LIMIT_BACKOFF_MS).toISOString(),
+        { provider: c.p.id, model_id: c.m.id, disabled_until: new Date(now().getTime() + backoff).toISOString(),
           last_error_class: r.cls,
           ...(models.has(`${c.p.id}|${c.m.id}`) ? {} : { family: c.m.family, roles: c.m.roles, source: c.discovered ? "discovered" : "config", status: "active" }) },
         { onConflict: "provider,model_id" },

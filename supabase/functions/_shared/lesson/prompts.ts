@@ -8,6 +8,8 @@ export interface WriterInput {
   level: string;
   avoidTitles: string[];
   customRequest?: string;
+  /** validation error from the previous attempt, fed back so the writer can fix it */
+  previousError?: string;
 }
 
 const SHAPE = `{
@@ -68,6 +70,9 @@ export function writerPrompt(i: WriterInput): ChatMessage[] {
       role: "user",
       content: `${subject}\nLevel: ${i.level}. ${LEVEL_GUIDE[i.level] ?? ""}\n` +
         (i.avoidTitles.length ? `Do not repeat these existing lessons: ${i.avoidTitles.join(" | ")}.\n` : "") +
+        (i.previousError
+          ? `Your previous attempt was rejected by the validator: "${i.previousError}". Fix exactly that and keep every other rule.\n`
+          : "") +
         `Return the lesson JSON now.`,
     },
   ];

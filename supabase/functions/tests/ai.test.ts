@@ -211,7 +211,7 @@ Deno.test("router: third consecutive failure disables provider", async () => {
   await callAI(asDb(db), base, {
     providers: [P1, P2], sleep: noSleep, now: () => new Date("2026-11-29T10:00:00Z"),
     notify: () => (alerts++, Promise.resolve("sent" as const)),
-    complete: complete((p) => (p.id === "groq" ? ERR("model_unavailable") : OK())),
+    complete: complete((p) => (p.id === "groq" ? ERR("network") : OK())),
   });
   const st = db.rows("ai_provider_state").find((s) => s.provider === "groq")!;
   assertEquals(st.consecutive_failures, 3);
