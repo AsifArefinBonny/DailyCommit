@@ -3,10 +3,12 @@ import { getOptionalEnv } from "../_shared/env.ts";
 import { withJobRun } from "../_shared/jobs.ts";
 import { syncCatalog } from "../_shared/catalog_sync.ts";
 import { discoverModels, type DiscoveryReport } from "../_shared/ai/discovery.ts";
+import { buildHealthReport } from "../_shared/report.ts";
+import { tgSend, type TgResult } from "../_shared/telegram.ts";
 import { planBankJobs } from "../_shared/lesson/planner.ts";
 import { advanceJob, type AiJob, type JobState } from "../_shared/lesson/pipeline.ts";
 
-export const JOBS = ["ai-jobs", "bank-plan", "catalog-sync", "cleanup", "model-discovery"] as const;
+export const JOBS = ["ai-jobs", "bank-plan", "catalog-sync", "cleanup", "model-discovery", "daily-report"] as const;
 export type JobName = typeof JOBS[number];
 
 export interface SchedulerDeps {
@@ -14,6 +16,7 @@ export interface SchedulerDeps {
   advance?: (db: Db, job: AiJob, deadline?: number) => Promise<{ state: JobState; note: string }>;
   now?: () => number;
   discover?: (db: Db) => Promise<Record<string, DiscoveryReport>>;
+  send?: (chatId: number | string, text: string) => Promise<TgResult>;
 }
 
 const MAX_JOBS_PER_RUN = 3;
@@ -86,6 +89,14 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
       case "model-discovery": {
         const r = await (deps.discover ?? ((d) => discoverModels(d)))(db);
         return { status: "ok", detail: r as Record<string, unknown> };
+      }
+      case "daily-report": {
+        const owner = getOptionalEnv("OWNER_TELEGRAM_ID");
+        if (!owner) throw new Error("OWNER_TELEGRAM_ID not set");
+        const text = await buildHealthReport(db);
+        const r = await (deps.send ?? ((c, t) => tgSend(c, t)))(owner, text);
+        if (!r.ok) throw new Error(`report delivery failed: HTTP ${r.status} ${r.description ?? ""}`);
+        return { status: "ok" };
       }
       case "cleanup": {
         const iso = (msAgo: number) => new Date(now() - msAgo).toISOString();

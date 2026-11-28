@@ -220,3 +220,16 @@ Deno.test("scheduler: cleanup marks job runs stuck in 'running' as error", async
   await handleScheduler(post({ job: "cleanup" }, "cron-secret-value-1"), { db: asDb(db) });
   assertEquals(db.rows("job_run").find((r) => r.id === "r1")!.status, "error");
 });
+
+Deno.test("scheduler: daily-report sends the report to the owner", async () => {
+  Deno.env.set("OWNER_TELEGRAM_ID", "6676414504");
+  const db = new FakeDb();
+  const sent: { to: string; text: string }[] = [];
+  const res = await handleScheduler(post({ job: "daily-report" }, "cron-secret-value-1"), {
+    db: asDb(db), send: (to, text) => (sent.push({ to: String(to), text }), Promise.resolve({ ok: true, status: 200 })),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(sent.length, 1);
+  assertEquals(sent[0].to, "6676414504");
+  assert(sent[0].text.includes("daily report"));
+});
