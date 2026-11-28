@@ -46,7 +46,7 @@ function outsideTelegram() {
 }
 
 // ---- router -------------------------------------------------------------------------------------
-const routes = { home, learn, progress, board, settings, history, review };
+const routes = { home, learn, progress, board, settings, history, review, share, admin, "admin-issues": adminIssues, "admin-feedback": adminFeedback, "admin-users": adminUsers, "admin-user": adminUser };
 async function route() {
   const [, name, arg] = (location.hash || "#/home").split("/");
   document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === name || (name === "history" && a.dataset.tab === "progress")));
@@ -63,6 +63,9 @@ async function loadMe(force) {
   if (!state.me || force) state.me = await api("me");
   const s = document.getElementById("streak");
   s.hidden = false; s.querySelector("b").textContent = state.me.user.streak;
+  if (state.me.isOwner && !document.querySelector('[data-tab="admin"]')) {
+    document.getElementById("tabs").append(h("a", { href: "#/admin", "data-tab": "admin" }, "🛠", h("span", {}, "Admin")));
+  }
   return state.me;
 }
 
@@ -274,7 +277,125 @@ async function progress() {
       h("div", { class: "stat" }, h("b", {}, p.totals.accuracy + "%"), h("span", {}, "accuracy")),
       h("div", { class: "stat" }, h("b", {}, p.totals.xp), h("span", {}, "XP"))),
     h("h2", {}, "Last 4 months"), h("div", { class: "heat" }, cells),
-    h("button", { class: "secondary", style: "margin-top:14px", onclick: () => (location.hash = "#/history") }, "📜 Lesson history"));
+    h("div", { class: "row", style: "margin-top:14px" },
+      h("button", { class: "secondary", onclick: () => (location.hash = "#/history") }, "📜 History"),
+      h("button", { onclick: () => (location.hash = "#/share") }, "📤 Share progress")));
+}
+
+// ---- Share card ------------------------------------------------------------------------------------
+const LANDING = "https://asifarefinbonny.github.io/DailyCommit/";
+async function share() {
+  show(h("div", { class: "loading" }, "Making your card…"));
+  const [me, p] = [await loadMe(true), await api("progress")];
+  const c = document.createElement("canvas");
+  c.width = 1080; c.height = 1080;
+  const x = c.getContext("2d");
+  const g = x.createLinearGradient(0, 0, 1080, 1080);
+  g.addColorStop(0, "#4F46E5"); g.addColorStop(1, "#0EA5A4");
+  x.fillStyle = g; x.fillRect(0, 0, 1080, 1080);
+  x.fillStyle = "#fff"; x.textAlign = "center";
+  x.font = "700 64px -apple-system, Segoe UI, Roboto, sans-serif"; x.fillText("DailyCommit", 540, 170);
+  x.font = "400 34px -apple-system, Segoe UI, Roboto, sans-serif"; x.fillText("5 minutes a day. Real skills, compounding.", 540, 225);
+  x.font = "800 220px -apple-system, Segoe UI, Roboto, sans-serif"; x.fillText(`🔥${me.user.streak}`, 540, 520);
+  x.font = "600 48px -apple-system, Segoe UI, Roboto, sans-serif"; x.fillText("day learning streak", 540, 590);
+  const stats = [[p.totals.lessons, "lessons"], [p.totals.accuracy + "%", "accuracy"], [me.user.xp, "XP"]];
+  stats.forEach(([v, l], i) => {
+    const cx = 220 + i * 320;
+    x.fillStyle = "rgba(255,255,255,.16)"; x.beginPath(); x.roundRect(cx - 140, 680, 280, 190, 28); x.fill();
+    x.fillStyle = "#fff"; x.font = "800 72px -apple-system, Segoe UI, Roboto, sans-serif"; x.fillText(String(v), cx, 785);
+    x.font = "500 34px -apple-system, Segoe UI, Roboto, sans-serif"; x.fillText(l, cx, 838);
+  });
+  x.font = "500 32px -apple-system, Segoe UI, Roboto, sans-serif"; x.fillText("Learning on Telegram · @MyDailyCommitBot", 540, 990);
+  const img = h("img", { src: c.toDataURL("image/png"), alt: "My DailyCommit progress card", style: "width:100%;border-radius:16px" });
+  const caption = `I've kept a ${me.user.streak}-day learning streak with DailyCommit — ${p.totals.lessons} bite-size tech lessons, ${p.totals.accuracy}% accuracy. 5 minutes a day, free on Telegram: ${LANDING}`;
+  show(h("h1", {}, "Share your progress"), img,
+    h("p", { class: "muted" }, "Long-press the image to save it, then post it with the caption below."),
+    h("div", { class: "card" }, caption),
+    h("button", { onclick: async () => { try { await navigator.clipboard.writeText(caption); toast("Caption copied ✓"); } catch (_) { toast("Select and copy the caption"); } } }, "📋 Copy caption"),
+    h("button", { class: "secondary", style: "margin-top:8px", onclick: () => tg.openLink(`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(LANDING)}`) }, "in Share on LinkedIn"));
+}
+
+// ---- Admin (owner only — enforced on the server) ------------------------------------------------------
+async function admin() {
+  show(h("div", { class: "loading" }, "Loading…"));
+  const o = await api("admin_overview");
+  show(h("h1", {}, "Admin"),
+    h("div", { class: "stats" },
+      h("div", { class: "stat" }, h("b", {}, o.users.total), h("span", {}, "users")),
+      h("div", { class: "stat" }, h("b", {}, o.users.dau), h("span", {}, "active today")),
+      h("div", { class: "stat" }, h("b", {}, o.users.wau), h("span", {}, "active 7d"))),
+    h("div", { class: "stats", style: "margin-top:8px" },
+      h("div", { class: "stat" }, h("b", {}, o.lessons.completedToday), h("span", {}, "lessons today")),
+      h("div", { class: "stat" }, h("b", {}, o.lessons.bankApproved), h("span", {}, "lessons in bank")),
+      h("div", { class: "stat" }, h("b", {}, o.lessons.hidden), h("span", {}, "hidden"))),
+    h("h2", {}, "Free AI usage today"),
+    h("div", { class: "card" }, o.ai.map((p) => h("div", { style: "margin:6px 0" },
+      h("b", {}, p.provider), ` · ${p.used}/${p.limit} requests`, p.paused ? " · ⏸ paused" : "",
+      h("div", { style: `height:6px;border-radius:3px;background:var(--bg);margin-top:4px` },
+        h("div", { style: `height:6px;border-radius:3px;width:${p.limit ? Math.min(100, Math.round((p.used / p.limit) * 100)) : 0}%;background:var(--brand2)` }))))),
+    h("div", { class: "row", style: "margin-top:12px" },
+      h("button", { onclick: () => (location.hash = "#/admin-issues") }, "🚨 Issues"),
+      h("button", { class: "secondary", onclick: () => (location.hash = "#/admin-feedback") }, "💬 Feedback"),
+      h("button", { class: "secondary", onclick: () => (location.hash = "#/admin-users") }, "👥 Users")));
+}
+
+async function adminIssues() {
+  show(h("div", { class: "loading" }, "Loading…"));
+  const { items } = await api("admin_issues");
+  if (!items.length) return show(h("h1", {}, "Issues"), h("div", { class: "empty" }, "No open issues 🎉"));
+  show(h("h1", {}, "Issues"), h("p", { class: "muted" }, "Tap “Copy for Claude” and paste it into your Claude Code session to get it fixed."),
+    ...items.map((it) => h("div", { class: "card" },
+      h("div", { class: "muted" }, `${it.kind} · ${String(it.at).replace("T", " ").slice(0, 16)} UTC`),
+      h("div", { style: "font-weight:600;margin:4px 0" }, it.title),
+      it.detail ? h("div", { class: "muted", style: "word-break:break-word" }, String(it.detail).slice(0, 300)) : null,
+      h("div", { class: "row", style: "margin-top:8px" },
+        h("button", { class: "secondary", onclick: async () => { try { await navigator.clipboard.writeText(it.copy); toast("Copied ✓"); } catch (_) { toast("Copy failed"); } } }, "📋 Copy for Claude"),
+        it.kind === "app_error" || it.kind === "bug"
+          ? h("button", { class: "secondary", onclick: async () => { await api("admin_resolve", { kind: it.kind, id: it.id }); toast("Resolved ✓"); adminIssues(); } }, "✓ Resolve")
+          : null))));
+}
+
+async function adminFeedback() {
+  show(h("div", { class: "loading" }, "Loading…"));
+  const { items } = await api("admin_feedback");
+  if (!items.length) return show(h("h1", {}, "Feedback"), h("div", { class: "empty" }, "No feedback yet."));
+  const icon = { bug: "🐞", idea: "💡", praise: "❤️" };
+  show(h("h1", {}, "Feedback"), ...items.map((f) => {
+    const box = h("textarea", { rows: 2, placeholder: "Reply to this user…", style: "width:100%;margin-top:8px;border-radius:10px;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--bg2)" });
+    return h("div", { class: "card" },
+      h("div", { class: "muted" }, `${icon[f.type] || ""} ${f.type} · ${f.user}${f.source === "ai_tester" ? " (AI tester)" : ""} · ${f.status} · ${String(f.at).slice(0, 10)}`),
+      h("div", { style: "margin:6px 0" }, f.message),
+      f.reply ? h("div", { class: "muted" }, "↪ You replied: ", f.reply) : null,
+      f.source === "user" && !f.reply ? [box, h("button", { style: "margin-top:6px", onclick: async () => {
+        if (!box.value.trim()) return toast("Write a reply first");
+        await api("admin_reply", { id: f.id, text: box.value.trim() }); toast("Sent ✓"); adminFeedback();
+      } }, "Send reply")] : null);
+  }));
+}
+
+async function adminUsers() {
+  show(h("div", { class: "loading" }, "Loading…"));
+  const { items } = await api("admin_users");
+  show(h("h1", {}, `Users (${items.length})`), h("div", { class: "list" }, items.map((u) =>
+    h("div", { class: "it", onclick: () => (location.hash = "#/admin-user/" + u.id) },
+      h("div", {}, h("div", {}, u.name, u.nickname ? ` (${u.nickname})` : "", u.paused ? " · paused" : ""),
+        h("div", { class: "muted" }, `${u.timezone} · joined ${String(u.joined).slice(0, 10)} · seen ${String(u.lastSeen || "").slice(0, 10)}`)),
+      h("b", {}, `🔥${u.streak} · ${u.xp}XP`)))));
+}
+
+async function adminUser(id) {
+  show(h("div", { class: "loading" }, "Loading…"));
+  const d = await api("admin_user", { id });
+  const p = d.profile;
+  show(h("h1", {}, p.name || "User"),
+    h("div", { class: "card" },
+      h("div", {}, `🔥 ${p.streak} (best ${p.longest}) · ${p.xp} XP`),
+      h("div", { class: "muted" }, `${p.timezone} · ${String(p.deliveryTime).slice(0, 5)} · ${p.lessonsPerDay}/day · news ${p.news ? "on" : "off"} · reminders ${p.nudge ? "on" : "off"}${p.paused ? " · paused" : ""}`),
+      h("div", { class: "muted" }, `Joined ${String(p.joined).slice(0, 10)} · last seen ${String(p.lastSeen || "").slice(0, 16)}`)),
+    h("h2", {}, "Lessons"), h("div", { class: "list" }, d.history.map((x) =>
+      h("div", { class: "it" }, h("span", {}, x.title), h("b", {}, x.date ? `${x.correct}/${x.total}` : "in progress")))),
+    h("h2", {}, "Recent activity"), h("div", { class: "muted" }, d.events.map((e) => `${String(e.at).slice(5, 16)} ${e.name}`).join(" · ") || "—"),
+    h("button", { class: "secondary", style: "margin-top:12px", onclick: () => (location.hash = "#/admin-users") }, "◀ All users"));
 }
 
 async function history() {

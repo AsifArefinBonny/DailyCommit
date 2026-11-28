@@ -9,6 +9,7 @@ import type { Bot } from "../_shared/bot/tg.ts";
 import { runCustomReady, runDispatch, runNudge } from "../_shared/bot/dispatch.ts";
 import { setupBot } from "../_shared/bot/setup.ts";
 import { runRivals } from "../_shared/miniapp/rivals.ts";
+import { runAiTester, runQualityCheck } from "../_shared/miniapp/quality.ts";
 import { fetchNews, pickDailyNews } from "../_shared/news/pipeline.ts";
 import { CATALOG } from "../_shared/config/catalog.ts";
 import { getEnv } from "../_shared/env.ts";
@@ -17,7 +18,7 @@ import { advanceJob, type AiJob, type JobState } from "../_shared/lesson/pipelin
 
 export const JOBS = [
   "ai-jobs", "bank-plan", "catalog-sync", "cleanup", "model-discovery", "daily-report",
-  "dispatch", "nudge", "custom-ready", "bot-setup", "rivals", "news-fetch", "news-pick",
+  "dispatch", "nudge", "custom-ready", "bot-setup", "rivals", "news-fetch", "news-pick", "ai-tester", "quality-check",
 ] as const;
 export type JobName = typeof JOBS[number];
 
@@ -136,6 +137,14 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
           out[f.slug] = await pickDailyNews(db, f.slug, day);
         }
         return { status: "ok", detail: out };
+      }
+      case "ai-tester": {
+        const r = await runAiTester(db);
+        return { status: r.filed ? "ok" : "skipped", detail: r };
+      }
+      case "quality-check": {
+        const r = await runQualityCheck(db);
+        return { status: r.hidden ? "ok" : "skipped", detail: r };
       }
       case "rivals": {
         const r = await runRivals(db);

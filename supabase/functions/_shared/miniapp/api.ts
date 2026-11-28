@@ -9,11 +9,15 @@ import { pickLesson } from "../bot/serve.ts";
 import { updateReview } from "../bot/session.ts";
 import { validTimezone } from "../bot/onboarding.ts";
 import { type AppUser, ensureUser, logEvent } from "../bot/users.ts";
+import type { Bot } from "../bot/tg.ts";
+import { getOptionalEnv } from "../env.ts";
+import { adminOp, BadRequest } from "./admin.ts";
 
 export interface MiniAppDeps {
   db: Db;
   botToken: string;
   allowedOrigin: string;
+  bot?: Bot;
 }
 
 class HttpError extends Error {
@@ -53,11 +57,18 @@ export async function handleMiniApp(req: Request, deps: MiniAppDeps): Promise<Re
   }
 
   try {
+    const isOwner = String(who.userId) === (getOptionalEnv("OWNER_TELEGRAM_ID") ?? "");
+    if (String(body.op ?? "").startsWith("admin_")) {
+      if (!isOwner) return json(403, { error: "forbidden" });
+      return json(200, await adminOp(deps.db, deps.bot, String(body.op), body));
+    }
     const user = await currentUser(deps.db, who);
     const out = await route(deps.db, user, body);
+    if (body.op === "me") (out as Record<string, unknown>).isOwner = isOwner;
     return json(200, out);
   } catch (e) {
     if (e instanceof HttpError) return json(e.status, { error: e.message });
+    if (e instanceof BadRequest) return json(400, { error: e.message });
     const msg = redactSecrets(String(e)).slice(0, 500);
     log("error", "miniapp op failed", { op: String(body.op), error: msg });
     await deps.db.from("app_error").insert({ source: "miniapp", message: msg, context: { op: String(body.op).slice(0, 20) } });
