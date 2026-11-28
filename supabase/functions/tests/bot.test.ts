@@ -250,3 +250,14 @@ Deno.test("router: a user sending more than 30 updates a minute is throttled", a
   for (let i = 0; i < 31; i++) await realHandle({ db: asDb(w.db), bot: w.bot, limiter }, msg(ME, "/help"));
   assertEquals(w.bot.log.filter((l) => l.kind === "send").length, 30);
 });
+
+Deno.test("router: a crash while handling is logged to app_error (admin Issues) without secrets", async () => {
+  const w = world();
+  Deno.env.set("GROQ_API_KEY", "gsk_topsecretvalue99");
+  const broken = { ...w.bot, send: () => Promise.reject(new Error("telegram down gsk_topsecretvalue99")) } as unknown as FakeBot;
+  await handleUpdate({ db: asDb(w.db), bot: broken }, msg(ME, "/help"));
+  const e = w.db.rows("app_error")[0];
+  assertEquals(e.source, "bot");
+  assertStringIncludes(String(e.message), "telegram down");
+  assertFalse(String(e.message).includes("gsk_topsecretvalue99"));
+});

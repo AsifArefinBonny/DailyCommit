@@ -415,6 +415,7 @@ enabled = true
 
 [functions.telegram-webhook]
 verify_jwt = false
+import_map = "./functions/deno.json"
 
 [functions.scheduler]
 verify_jwt = false

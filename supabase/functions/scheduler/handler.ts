@@ -5,10 +5,17 @@ import { syncCatalog } from "../_shared/catalog_sync.ts";
 import { discoverModels, type DiscoveryReport } from "../_shared/ai/discovery.ts";
 import { buildHealthReport } from "../_shared/report.ts";
 import { tgSend, type TgResult } from "../_shared/telegram.ts";
+import type { Bot } from "../_shared/bot/tg.ts";
+import { runCustomReady, runDispatch, runNudge } from "../_shared/bot/dispatch.ts";
+import { setupBot } from "../_shared/bot/setup.ts";
+import { getEnv } from "../_shared/env.ts";
 import { planBankJobs } from "../_shared/lesson/planner.ts";
 import { advanceJob, type AiJob, type JobState } from "../_shared/lesson/pipeline.ts";
 
-export const JOBS = ["ai-jobs", "bank-plan", "catalog-sync", "cleanup", "model-discovery", "daily-report"] as const;
+export const JOBS = [
+  "ai-jobs", "bank-plan", "catalog-sync", "cleanup", "model-discovery", "daily-report",
+  "dispatch", "nudge", "custom-ready", "bot-setup",
+] as const;
 export type JobName = typeof JOBS[number];
 
 export interface SchedulerDeps {
@@ -17,6 +24,8 @@ export interface SchedulerDeps {
   now?: () => number;
   discover?: (db: Db) => Promise<Record<string, DiscoveryReport>>;
   send?: (chatId: number | string, text: string) => Promise<TgResult>;
+  bot?: Bot;
+  fetch?: typeof fetch;
 }
 
 const MAX_JOBS_PER_RUN = 3;
@@ -98,6 +107,25 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
         if (!r.ok) throw new Error(`report delivery failed: HTTP ${r.status} ${r.description ?? ""}`);
         return { status: "ok" };
       }
+      case "dispatch": {
+        const r = await runDispatch(db, needBot(deps));
+        return { status: r.due ? "ok" : "skipped", detail: r };
+      }
+      case "nudge": {
+        const r = await runNudge(db, needBot(deps));
+        return { status: r.due ? "ok" : "skipped", detail: r };
+      }
+      case "custom-ready": {
+        const r = await runCustomReady(db, needBot(deps));
+        return { status: r.sent ? "ok" : "skipped", detail: r };
+      }
+      case "bot-setup": {
+        const r = await setupBot(
+          getEnv("TELEGRAM_BOT_TOKEN"), `${getEnv("SUPABASE_URL")}/functions/v1/telegram-webhook`,
+          getEnv("TELEGRAM_WEBHOOK_SECRET"), deps.fetch,
+        );
+        return { status: "ok", detail: r };
+      }
       case "cleanup": {
         const iso = (msAgo: number) => new Date(now() - msAgo).toISOString();
         await db.from("callback_action").delete().lt("expires_at", iso(0));
@@ -114,4 +142,9 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
     }
   });
   return json(200, { job, ...result });
+}
+
+function needBot(deps: SchedulerDeps): Bot {
+  if (!deps.bot) throw new Error("bot not configured");
+  return deps.bot;
 }

@@ -1,5 +1,6 @@
 import type { Db } from "../db.ts";
 import { log } from "../log.ts";
+import { redactSecrets } from "../redact.ts";
 import { line } from "./copy.ts";
 import {
   customLesson, feedbackMenu, HELP, history, onDeleteConfirm, onFeedbackType, onSettings, onTzText, progress,
@@ -75,7 +76,14 @@ export async function handleUpdate(deps: Deps, u: Update): Promise<void> {
       await deps.db.from("app_user").update({ paused: true }).eq("telegram_user_id", from.id);
       return;
     }
-    log("error", "update failed", { error: String(e), update_id: u.update_id });
+    const message = redactSecrets(e instanceof Error ? `${e.message}` : String(e)).slice(0, 1000);
+    log("error", "update failed", { error: message, update_id: u.update_id });
+    const { data: who } = await deps.db.from("app_user").select("id").eq("telegram_user_id", from.id).maybeSingle();
+    await deps.db.from("app_error").insert({
+      source: "bot", message, user_id: (who as { id: string } | null)?.id ?? null,
+      context: { kind: u.callback_query ? "button" : "message", text: u.message?.text?.slice(0, 50) ?? null,
+        stack: redactSecrets(e instanceof Error ? (e.stack ?? "").slice(0, 1500) : "") },
+    });
     await deps.bot.send(chat.id, "Sorry — something went wrong on my side. Please try again in a moment. 🙏").catch(() => {});
   }
 }

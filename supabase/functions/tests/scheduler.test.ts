@@ -233,3 +233,34 @@ Deno.test("scheduler: daily-report sends the report to the owner", async () => {
   assertEquals(sent[0].to, "6676414504");
   assert(sent[0].text.includes("daily report"));
 });
+
+import { FakeBot } from "./fake_bot.ts";
+Deno.test("scheduler: dispatch, nudge and custom-ready jobs are accepted and use the bot", async () => {
+  for (const job of ["dispatch", "nudge", "custom-ready"]) {
+    const db = new FakeDb();
+    db.rpcHandlers.users_due_for_delivery = () => [];
+    db.rpcHandlers.users_due_for_nudge = () => [];
+    const res = await handleScheduler(post({ job }, "cron-secret-value-1"), { db: asDb(db), bot: new FakeBot() });
+    assertEquals(res.status, 200, job);
+  }
+});
+Deno.test("scheduler: bot-setup registers the webhook with the secret and sets commands", async () => {
+  Deno.env.set("TELEGRAM_BOT_TOKEN", "FAKE_TEST_BOT_TOKEN_NOT_REAL");
+  Deno.env.set("TELEGRAM_WEBHOOK_SECRET", "wh-secret-123456");
+  Deno.env.set("SUPABASE_URL", "https://proj.supabase.co");
+  const calls: { method: string; body: string }[] = [];
+  const fakeFetch = (url: string | URL | Request, init?: RequestInit) => {
+    const u = String(url);
+    calls.push({ method: u.split("/").pop()!, body: typeof init?.body === "string" ? init.body : "" });
+    if (u.endsWith(".png")) return Promise.resolve(new Response(new Uint8Array([1, 2, 3]), { status: 200 }));
+    return Promise.resolve(new Response('{"ok":true,"result":true}', { status: 200 }));
+  };
+  const res = await handleScheduler(post({ job: "bot-setup" }, "cron-secret-value-1"), { db: asDb(new FakeDb()), bot: new FakeBot(), fetch: fakeFetch });
+  assertEquals(res.status, 200);
+  const hook = calls.find((c) => c.method === "setWebhook")!;
+  assert(hook.body.includes("https://proj.supabase.co/functions/v1/telegram-webhook"));
+  assert(hook.body.includes("wh-secret-123456"));
+  assert(calls.some((c) => c.method === "setMyCommands"));
+  const detail = JSON.stringify(await res.json());
+  assert(!detail.includes("FAKE_TEST_BOT_TOKEN"), "token never in the response");
+});

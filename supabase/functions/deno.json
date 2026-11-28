@@ -6,7 +6,7 @@
   },
   "tasks": {
     "test": "deno test -A tests/",
-    "check": "deno check _shared/ scheduler/ tests/"
+    "check": "deno check _shared/ scheduler/ telegram-webhook/ tests/"
   },
   "fmt": { "lineWidth": 100 }
 }
