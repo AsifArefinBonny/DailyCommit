@@ -12,15 +12,19 @@ export async function buildHealthReport(db: Db, now: Date = new Date()): Promise
   const today = now.toISOString().slice(0, 10);
   const yesterday = new Date(now.getTime() - 86_400_000).toISOString().slice(0, 10);
 
-  const [lessons, jobs, calls, budgets, states, users, runs] = await Promise.all([
+  const [lessons, jobs, calls, budgets, states, users, runs, fb, errs] = await Promise.all([
     db.from("lesson").select("id, created_at").eq("status", "approved"),
     db.from("ai_job").select("state, updated_at"),
     db.from("ai_call_log").select("provider, status, error_class, at").gte("at", since),
     db.from("ai_budget_day").select("*").in("day", [today, yesterday]),
     db.from("ai_provider_state").select("provider, disabled_until"),
-    db.from("app_user").select("id"),
+    db.from("app_user").select("id, created_at"),
     db.from("job_run").select("job, status, started_at").eq("status", "error").gte("started_at", since),
+    db.from("feedback").select("source, created_at").gte("created_at", since),
+    db.from("app_error").select("id").eq("resolved", false),
   ]);
+  const userRows = (users.data ?? []) as { created_at?: string }[];
+  const fbRows = (fb.data ?? []) as { source?: string }[];
 
   const approved = (lessons.data ?? []) as { created_at: string }[];
   const newApproved = approved.filter((l) => l.created_at >= since).length;
@@ -31,7 +35,9 @@ export async function buildHealthReport(db: Db, now: Date = new Date()): Promise
   const lines = [
     `📊 DailyCommit daily report — ${today}`,
     ``,
-    `Users: ${(users.data ?? []).length}`,
+    `Users: ${userRows.length} (+${userRows.filter((u) => (u.created_at ?? "") >= since).length} new in 24h)`,
+    `Feedback (24h): ${fbRows.filter((f) => f.source !== "ai_tester").length} from users, ${fbRows.filter((f) => f.source === "ai_tester").length} from AI testers`,
+    `Open issues: ${(errs.data ?? []).length} (see Admin → Issues in the app)`,
     `Lessons approved: ${approved.length} total (+${newApproved} in 24h)`,
     `Lesson jobs in progress: ${open}`,
     `Failed lesson jobs (24h): ${failed}`,

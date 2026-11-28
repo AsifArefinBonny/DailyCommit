@@ -46,3 +46,14 @@ Deno.test("report: never includes secrets or user names", async () => {
   const text = await buildHealthReport(asDb(db()), now);
   assert(!text.includes("gsk_supersecretvalue123"));
 });
+
+Deno.test("report: includes new users, new feedback (real vs AI tester) and open issues", async () => {
+  const d = db();
+  d.tables.app_user = [{ id: "u1", created_at: recent }, { id: "u2", created_at: "2026-10-01T00:00:00Z" }];
+  d.tables.feedback = [{ id: "f1", source: "user", created_at: recent }, { id: "f2", source: "ai_tester", created_at: recent }];
+  d.tables.app_error = [{ id: "e1", resolved: false, at: recent }, { id: "e2", resolved: true, at: recent }];
+  const text = await buildHealthReport(asDb(d), now);
+  assertStringIncludes(text, "Users: 2 (+1 new in 24h)");
+  assertStringIncludes(text, "Feedback (24h): 1 from users, 1 from AI testers");
+  assertStringIncludes(text, "Open issues: 1");
+});
