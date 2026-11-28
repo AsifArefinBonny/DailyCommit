@@ -1,0 +1,103 @@
+import type { Db } from "../_shared/db.ts";
+import { getOptionalEnv } from "../_shared/env.ts";
+import { withJobRun } from "../_shared/jobs.ts";
+import { syncCatalog } from "../_shared/catalog_sync.ts";
+import { discoverModels, type DiscoveryReport } from "../_shared/ai/discovery.ts";
+import { planBankJobs } from "../_shared/lesson/planner.ts";
+import { advanceJob, type AiJob, type JobState } from "../_shared/lesson/pipeline.ts";
+
+export const JOBS = ["ai-jobs", "bank-plan", "catalog-sync", "cleanup", "model-discovery"] as const;
+export type JobName = typeof JOBS[number];
+
+export interface SchedulerDeps {
+  db: Db;
+  advance?: (db: Db, job: AiJob, deadline?: number) => Promise<{ state: JobState; note: string }>;
+  now?: () => number;
+  discover?: (db: Db) => Promise<Record<string, DiscoveryReport>>;
+}
+
+const MAX_JOBS_PER_RUN = 3;
+/** Whole run must end well inside pg_net's 60s wait so the HTTP queue never backs up. */
+const RUN_BUDGET_MS = 50_000;
+/** Don't start another job with less time than this left. */
+const MIN_STEP_MS = 15_000;
+const DAY = 86_400_000;
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function safeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+export async function handleScheduler(req: Request, deps: SchedulerDeps): Promise<Response> {
+  if (req.method !== "POST") return json(405, { error: "method not allowed" });
+  const expected = getOptionalEnv("CRON_SECRET");
+  const given = req.headers.get("x-cron-secret") ?? "";
+  if (!expected || !safeEqual(given, expected)) return json(401, { error: "unauthorized" });
+
+  let job: string;
+  try {
+    job = (await req.json())?.job;
+  } catch {
+    return json(400, { error: "invalid JSON body" });
+  }
+  if (!JOBS.includes(job as JobName)) return json(400, { error: "unknown job" });
+
+  const { db } = deps;
+  const now = deps.now ?? Date.now;
+  const advance = deps.advance ?? ((d, j, deadline) => advanceJob(d, j, { deadline }));
+
+  const result = await withJobRun(db, job, async () => {
+    switch (job as JobName) {
+      case "ai-jobs": {
+        const start = now();
+        const notes: string[] = [];
+        const seen = new Set<string>();
+        const deadline = start + RUN_BUDGET_MS;
+        while (notes.length < MAX_JOBS_PER_RUN && deadline - now() >= MIN_STEP_MS) {
+          const { data, error } = await db.rpc("ai_job_claim", { p_lock_seconds: 120 });
+          if (error) throw new Error(`ai_job_claim failed: ${error.message}`);
+          const claimed = (data ?? []) as AiJob[];
+          if (claimed.length === 0) break;
+          if (seen.has(claimed[0].id)) {
+            await db.from("ai_job").update({ locked_until: null }).eq("id", claimed[0].id);
+            break;
+          }
+          seen.add(claimed[0].id);
+          const r = await advance(db, claimed[0], deadline);
+          notes.push(`${claimed[0].id}:${r.note}`);
+        }
+        return { status: notes.length ? "ok" : "skipped", detail: { steps: notes } };
+      }
+      case "bank-plan": {
+        const r = await planBankJobs(db);
+        return { status: r.created.length ? "ok" : "skipped", detail: { created: r.created.length } };
+      }
+      case "catalog-sync": {
+        const r = await syncCatalog(db);
+        return { status: "ok", detail: r };
+      }
+      case "model-discovery": {
+        const r = await (deps.discover ?? ((d) => discoverModels(d)))(db);
+        return { status: "ok", detail: r as Record<string, unknown> };
+      }
+      case "cleanup": {
+        const iso = (msAgo: number) => new Date(now() - msAgo).toISOString();
+        await db.from("callback_action").delete().lt("expires_at", iso(0));
+        await db.from("ai_call_log").delete().lt("at", iso(90 * DAY));
+        await db.from("event").delete().lt("at", iso(90 * DAY));
+        await db.from("alert_log").delete().lt("sent_at", iso(7 * DAY));
+        await db.from("job_run").delete().lt("started_at", iso(30 * DAY));
+        await db.from("ai_job").update({ locked_until: null }).lt("locked_until", iso(10 * 60_000));
+        return { status: "ok" };
+      }
+    }
+  });
+  return json(200, { job, ...result });
+}

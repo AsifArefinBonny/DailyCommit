@@ -1,0 +1,69 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+env/
+venv/
+ENV/
+build/
+dist/
+*.egg-info/
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Secrets (DO NOT COMMIT)
+.env
+.env.local
+secrets/
+*.key
+*.pem
+.mcp.json
+
+# Logs
+*.log
+
+# Temporary files
+*.tmp
+*.temp
+*.sh
+.claude/settings.local.json
+
+# Environment variables and secrets
+.env
+.env.local
+.env.*.local
+*.key
+*.pem
+*_secret*
+*_token*
+secrets/
+
+# Sensitive Python files with hardcoded credentials
+verify_migration.py
+run_migration.py
+run_migration_direct.py
+apply_migration.py
+check_lesson_status.py
+ux_audit_framework.py
+
+# v2
+.coverage
+htmlcov/
+supabase/.temp/
+supabase/.branches/
+.superpowers/

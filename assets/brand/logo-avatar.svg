@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-labelledby="t">
+  <title id="t">DailyCommit</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4F46E5"/>
+      <stop offset="1" stop-color="#0EA5A4"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.85"/>
+      <stop offset="1" stop-color="#FFFFFF"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <!-- commit graph rising into a check mark: three commits = learn, practice, master -->
+  <path d="M132 276 L214 352 L380 172" fill="none" stroke="url(#glow)" stroke-width="34"
+        stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="132" cy="276" r="34" fill="#FFFFFF"/>
+  <circle cx="132" cy="276" r="15" fill="#4F46E5"/>
+  <circle cx="214" cy="352" r="34" fill="#FFFFFF"/>
+  <circle cx="214" cy="352" r="15" fill="#3B82C4"/>
+  <circle cx="380" cy="172" r="44" fill="#FFFFFF"/>
+  <circle cx="380" cy="172" r="20" fill="#0EA5A4"/>
+  <!-- spark: the daily "aha" -->
+  <path d="M398 92 l8 20 20 8 -20 8 -8 20 -8 -20 -20 -8 20 -8z" fill="#FDE68A"/>
+</svg>

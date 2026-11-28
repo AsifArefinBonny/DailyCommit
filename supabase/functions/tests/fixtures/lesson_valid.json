@@ -1,0 +1,42 @@
+{
+  "title": "Idempotency: Why Retries Can Duplicate Orders",
+  "level": "intermediate",
+  "estimated_seconds": 180,
+  "steps": [
+    {
+      "widget": "read",
+      "text": "An operation is idempotent when calling it twice has the same effect as calling it once. PUT and DELETE are idempotent by design. POST usually is not: retrying a POST /orders after a timeout can create a second order unless the API accepts an idempotency key.",
+      "diagram_mermaid": "sequenceDiagram\n  Client->>API: POST /orders\n  API--xClient: timeout\n  Client->>API: POST /orders (retry)\n  API-->>Client: 201 second order"
+    },
+    {
+      "widget": "mcq",
+      "prompt": "Your client retries a POST /orders that timed out. What can happen?",
+      "options": ["A duplicate order is created", "Nothing, POST is always safe", "The server rejects all retries"],
+      "answer": 0,
+      "why": "POST is not idempotent, so a retry can repeat the side effect unless an idempotency key is used.",
+      "concept": "idempotency"
+    },
+    {
+      "widget": "true_false",
+      "prompt": "Sending the same PUT request twice should leave the resource in the same state as sending it once.",
+      "answer": true,
+      "why": "PUT replaces the resource with the given representation, so repeating it changes nothing further.",
+      "concept": "idempotency"
+    },
+    {
+      "widget": "order_steps",
+      "prompt": "Order the steps of a safe retry with an idempotency key.",
+      "items": ["Client generates a unique key", "Client sends POST with the key", "Server stores result under the key", "Retry with same key returns stored result"],
+      "why": "The server deduplicates by key, so the retry replays the first result instead of acting again.",
+      "concept": "idempotency keys"
+    },
+    {
+      "widget": "fill_blank",
+      "prompt": "A test for retry safety should assert that only ___ order exists after two identical requests.",
+      "options": ["one", "two", "zero"],
+      "answer": 0,
+      "why": "Idempotent handling means the second request has no extra effect.",
+      "concept": "idempotency testing"
+    }
+  ]
+}

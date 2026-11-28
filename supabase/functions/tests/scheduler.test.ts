@@ -1,0 +1,201 @@
+import { assert, assertEquals } from "@std/assert";
+import { planBankJobs } from "../_shared/lesson/planner.ts";
+import { handleScheduler } from "../scheduler/handler.ts";
+import { asDb, FakeDb } from "./fakes.ts";
+
+Deno.env.set("CRON_SECRET", "cron-secret-value-1");
+
+const topic = (id: string, extra: Record<string, unknown> = {}) =>
+  ({ id, slug: id, name: id, field: "qa", status: "active", weight: 1, concepts: [], ...extra });
+const approved = (topicId: string, n: number, level = "intermediate") =>
+  Array.from({ length: n }, (_, i) => ({ id: `${topicId}-l${i}`, topic_id: topicId, level, status: "approved", title: `t${i}` }));
+
+// ---- planner -------------------------------------------------------------------
+Deno.test("planner: topic with 14 approved lessons gets no job", async () => {
+  const db = new FakeDb({ topic: [topic("a")], lesson: approved("a", 14) });
+  const r = await planBankJobs(asDb(db));
+  assertEquals(r.created.length, 0);
+});
+Deno.test("planner: empty topic gets a job", async () => {
+  const db = new FakeDb({ topic: [topic("a")] });
+  const r = await planBankJobs(asDb(db));
+  assertEquals(r.created, [{ topicId: "a", level: "intermediate" }]);
+  assertEquals(db.rows("ai_job")[0].kind, "bank_lesson");
+  assertEquals(db.rows("ai_job")[0].state, "write");
+});
+Deno.test("planner: open job counts toward the target", async () => {
+  const db = new FakeDb({
+    topic: [topic("a")], lesson: approved("a", 13),
+    ai_job: [{ id: "j", topic_id: "a", level: "intermediate", state: "review", kind: "bank_lesson" }],
+  });
+  assertEquals((await planBankJobs(asDb(db))).created.length, 0);
+});
+Deno.test("planner: respects maxNewJobs", async () => {
+  const db = new FakeDb({ topic: [topic("a"), topic("b"), topic("c"), topic("d")] });
+  assertEquals((await planBankJobs(asDb(db), { maxNewJobs: 2 })).created.length, 2);
+});
+Deno.test("planner: no new jobs when queue already has 6 open", async () => {
+  const db = new FakeDb({
+    topic: [topic("a")],
+    ai_job: Array.from({ length: 6 }, (_, i) => ({ id: `j${i}`, topic_id: "z", level: "intermediate", state: "write", kind: "bank_lesson" })),
+  });
+  assertEquals((await planBankJobs(asDb(db))).created.length, 0);
+});
+Deno.test("planner: followed topics outrank unfollowed when users exist", async () => {
+  const db = new FakeDb({
+    topic: [topic("a"), topic("b")],
+    app_user: [{ id: "u1", paused: false }],
+    user_topic: [{ user_id: "u1", topic_id: "b", level: "intermediate" }],
+  });
+  const r = await planBankJobs(asDb(db), { maxNewJobs: 1 });
+  assertEquals(r.created[0].topicId, "b");
+});
+Deno.test("planner: beginner followers produce beginner jobs", async () => {
+  const db = new FakeDb({
+    topic: [topic("a")],
+    app_user: [{ id: "u1", paused: false }],
+    user_topic: [{ user_id: "u1", topic_id: "a", level: "beginner" }],
+  });
+  const r = await planBankJobs(asDb(db));
+  assertEquals(r.created, [{ topicId: "a", level: "beginner" }]);
+});
+Deno.test("planner: lessons completed by every follower don't count as stock", async () => {
+  const db = new FakeDb({
+    topic: [topic("a")], lesson: approved("a", 14),
+    app_user: [{ id: "u1", paused: false }],
+    user_topic: [{ user_id: "u1", topic_id: "a", level: "intermediate" }],
+    user_lesson: [{ user_id: "u1", lesson_id: "a-l0", completed_at: "2026-11-28" }],
+  });
+  assertEquals((await planBankJobs(asDb(db))).created.length, 1);
+});
+Deno.test("planner: retired and pending topics ignored", async () => {
+  const db = new FakeDb({ topic: [topic("a", { status: "retired" }), topic("b", { status: "pending" })] });
+  assertEquals((await planBankJobs(asDb(db))).created.length, 0);
+});
+Deno.test("planner: higher weight topic chosen first", async () => {
+  const db = new FakeDb({ topic: [topic("a", { weight: 1 }), topic("b", { weight: 2 })] });
+  assertEquals((await planBankJobs(asDb(db), { maxNewJobs: 1 })).created[0].topicId, "b");
+});
+Deno.test("planner: hidden/rejected lessons don't count as stock", async () => {
+  const db = new FakeDb({
+    topic: [topic("a")],
+    lesson: approved("a", 14).map((l, i) => (i < 2 ? { ...l, status: "hidden" } : l)),
+  });
+  assertEquals((await planBankJobs(asDb(db))).created.length, 1);
+});
+
+// ---- scheduler HTTP contract ----------------------------------------------------
+const post = (body: unknown, secret?: string) =>
+  new Request("http://x/scheduler", {
+    method: "POST",
+    headers: { "content-type": "application/json", ...(secret ? { "x-cron-secret": secret } : {}) },
+    body: JSON.stringify(body),
+  });
+
+Deno.test("scheduler: missing secret → 401", async () => {
+  const res = await handleScheduler(post({ job: "ai-jobs" }), { db: asDb(new FakeDb()) });
+  assertEquals(res.status, 401);
+});
+Deno.test("scheduler: wrong secret → 401", async () => {
+  const res = await handleScheduler(post({ job: "ai-jobs" }, "nope"), { db: asDb(new FakeDb()) });
+  assertEquals(res.status, 401);
+});
+Deno.test("scheduler: GET → 405", async () => {
+  const res = await handleScheduler(new Request("http://x/scheduler", { method: "GET" }), { db: asDb(new FakeDb()) });
+  assertEquals(res.status, 405);
+});
+Deno.test("scheduler: unknown job → 400", async () => {
+  const res = await handleScheduler(post({ job: "nope" }, "cron-secret-value-1"), { db: asDb(new FakeDb()) });
+  assertEquals(res.status, 400);
+});
+Deno.test("scheduler: malformed body → 400", async () => {
+  const req = new Request("http://x/scheduler", {
+    method: "POST", headers: { "x-cron-secret": "cron-secret-value-1" }, body: "{not json",
+  });
+  assertEquals((await handleScheduler(req, { db: asDb(new FakeDb()) })).status, 400);
+});
+Deno.test("scheduler: ai-jobs with empty queue → 200 skipped", async () => {
+  const db = new FakeDb();
+  db.rpcHandlers.ai_job_claim = () => [];
+  const res = await handleScheduler(post({ job: "ai-jobs" }, "cron-secret-value-1"), { db: asDb(db) });
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).status, "skipped");
+  assertEquals(db.rows("job_run")[0].status, "skipped");
+});
+Deno.test("scheduler: ai-jobs advances at most 3 jobs per run", async () => {
+  const db = new FakeDb();
+  let claims = 0;
+  db.rpcHandlers.ai_job_claim = () => (claims++, [{ id: `j${claims}`, state: "write" }]);
+  let advanced = 0;
+  const res = await handleScheduler(post({ job: "ai-jobs" }, "cron-secret-value-1"), {
+    db: asDb(db), advance: () => (advanced++, Promise.resolve({ state: "review" as const, note: "written" })),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(advanced, 3);
+});
+Deno.test("scheduler: bank-plan runs planner", async () => {
+  const db = new FakeDb({ topic: [topic("a")] });
+  const res = await handleScheduler(post({ job: "bank-plan" }, "cron-secret-value-1"), { db: asDb(db) });
+  assertEquals(res.status, 200);
+  assertEquals(db.rows("ai_job").length, 1);
+});
+Deno.test("scheduler: cleanup removes expired rows and unlocks stale jobs", async () => {
+  const old = "2020-01-01T00:00:00.000Z";
+  const db = new FakeDb({
+    callback_action: [{ token: "a", expires_at: old }, { token: "b", expires_at: "2099-01-01T00:00:00.000Z" }],
+    ai_call_log: [{ id: "1", at: old }],
+    event: [{ id: "1", at: old }],
+    alert_log: [{ id: "1", sent_at: old }],
+    job_run: [{ id: "1", started_at: old, job: "x", status: "ok" }],
+    ai_job: [{ id: "j", state: "review", locked_until: old }],
+  });
+  const res = await handleScheduler(post({ job: "cleanup" }, "cron-secret-value-1"), { db: asDb(db) });
+  assertEquals(res.status, 200);
+  assertEquals(db.rows("callback_action").map((r) => r.token), ["b"]);
+  assertEquals(db.rows("ai_call_log").length, 0);
+  assertEquals(db.rows("event").length, 0);
+  assertEquals(db.rows("alert_log").length, 0);
+  assert(db.rows("job_run").every((r) => r.id !== "1"));
+  assertEquals(db.rows("ai_job")[0].locked_until, null);
+});
+Deno.test("scheduler: a crashing job still returns 200 with status error (cron must not retry-storm)", async () => {
+  const db = new FakeDb();
+  db.rpcHandlers.ai_job_claim = () => {
+    throw new Error("db down");
+  };
+  const res = await handleScheduler(post({ job: "ai-jobs" }, "cron-secret-value-1"), { db: asDb(db) });
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).status, "error");
+});
+
+Deno.test("scheduler: the same job is not advanced twice in one run", async () => {
+  const db = new FakeDb();
+  db.rpcHandlers.ai_job_claim = () => [{ id: "same", state: "write" }];
+  let advanced = 0;
+  await handleScheduler(post({ job: "ai-jobs" }, "cron-secret-value-1"), {
+    db: asDb(db), advance: () => (advanced++, Promise.resolve({ state: "write" as const, note: "all_failed" })),
+  });
+  assertEquals(advanced, 1);
+});
+
+Deno.test("scheduler: model-discovery job is accepted and runs discovery", async () => {
+  const db = new FakeDb();
+  let ran = 0;
+  const res = await handleScheduler(post({ job: "model-discovery" }, "cron-secret-value-1"), {
+    db: asDb(db), discover: () => (ran++, Promise.resolve({})),
+  });
+  assertEquals(res.status, 200);
+  assertEquals(ran, 1);
+});
+
+Deno.test("scheduler: ai-jobs passes a deadline under 60s to each step", async () => {
+  const db = new FakeDb();
+  let n = 0;
+  db.rpcHandlers.ai_job_claim = () => [{ id: `j${++n}`, state: "write" }];
+  let deadline = 0;
+  const t0 = Date.now();
+  await handleScheduler(post({ job: "ai-jobs" }, "cron-secret-value-1"), {
+    db: asDb(db), advance: (_d, _j, dl) => ((deadline = dl ?? 0), Promise.resolve({ state: "review" as const, note: "x" })),
+  });
+  assert(deadline > t0 && deadline - t0 <= 60_000, String(deadline - t0));
+});
