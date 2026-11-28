@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Dev</title>
+<entry><title>Testing flaky tests at scale</title><link rel="alternate" href="https://dev.example/flaky"/><updated>2026-11-28T09:00:00Z</updated><summary>How a team cut flakiness by 80%.</summary></entry>
+</feed>

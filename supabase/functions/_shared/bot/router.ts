@@ -7,6 +7,7 @@ import {
   resume, saveFeedback, settings, stop,
 } from "./commands.ts";
 import { fieldsCard, onFields, onPrefs, onTime, onTz } from "./onboarding.ts";
+import { newsFor, newsHtml } from "../news/serve.ts";
 import { type Ctx, finish, onAnswer, onNext, startLesson } from "./session.ts";
 import { type Bot, esc } from "./tg.ts";
 import { cb, newToken, parseCb, readToken } from "./tokens.ts";
@@ -114,8 +115,10 @@ async function onMessage(ctx: Ctx, user: AppUser, isNew: boolean, m: NonNullable
         return stop(ctx, user);
       case "/resume":
         return resume(ctx, user);
-      case "/news":
-        return ctx.bot.send(ctx.chatId, "📰 Daily tech news is coming soon — it'll arrive with your daily lesson.");
+      case "/news": {
+        const n = await newsFor(ctx.db, user.id);
+        return ctx.bot.send(ctx.chatId, n ? newsHtml(n) : "📰 No checked news for your topics yet today — it arrives with your daily lesson. (Turn it on/off in /settings.)");
+      }
       default:
         return ctx.bot.send(ctx.chatId, HELP);
     }

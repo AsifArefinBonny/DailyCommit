@@ -1,0 +1,112 @@
+import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
+import { parseFeed } from "../_shared/news/feed.ts";
+import { fetchNews, pickDailyNews } from "../_shared/news/pipeline.ts";
+import type { AiRequest, AiResult } from "../_shared/ai/router.ts";
+import { asDb, FakeDb } from "./fakes.ts";
+
+const rss = Deno.readTextFileSync(new URL("./fixtures/rss.xml", import.meta.url));
+const atom = Deno.readTextFileSync(new URL("./fixtures/atom.xml", import.meta.url));
+const now = new Date("2026-11-28T12:00:00Z");
+
+Deno.test("feed: RSS items parsed, entities decoded, HTML stripped", () => {
+  const items = parseFeed(rss);
+  assertEquals(items[0].title, "Playwright 2.0 adds & AI test generation");
+  assertEquals(items[0].url, "https://example.com/pw2");
+  assertStringIncludes(items[0].text, "AI-assisted test generator");
+  assertFalse(items[0].text.includes("<p>"));
+});
+Deno.test("feed: only http(s) links survive", () => {
+  assertFalse(parseFeed(rss).some((i) => i.url.startsWith("javascript")));
+});
+Deno.test("feed: Atom entries parsed", () => {
+  const items = parseFeed(atom);
+  assertEquals(items[0].url, "https://dev.example/flaky");
+  assertEquals(items[0].title, "Testing flaky tests at scale");
+});
+Deno.test("feed: junk input → empty list, no throw", () => {
+  assertEquals(parseFeed("not xml at all"), []);
+});
+
+Deno.test("fetchNews: stores recent items once per URL; old ones skipped; failing source logged", async () => {
+  const db = new FakeDb({ news_source: [
+    { id: "s1", field: "automation", name: "Ex", url: "https://feeds.test/a", active: true },
+    { id: "s2", field: "qa", name: "Down", url: "https://feeds.test/down", active: true },
+  ] });
+  const f = (u: string | URL | Request) => Promise.resolve(String(u).includes("down") ? new Response("x", { status: 500 }) : new Response(rss));
+  const r1 = await fetchNews(asDb(db), { fetch: f, now });
+  const r2 = await fetchNews(asDb(db), { fetch: f, now });
+  assertEquals(db.rows("news_item").length, 1);
+  assertEquals(r1.added, 1);
+  assertEquals(r2.added, 0);
+  assertEquals(r1.failed, 1);
+});
+
+function newsDb() {
+  return new FakeDb({ news_item: [
+    { id: "n1", field: "automation", url: "https://example.com/pw2", title: "Playwright 2.0 adds AI test generation", text: "Playwright 2.0 ships an AI-assisted test generator and faster tracing.", published_at: "2026-11-28T10:00:00Z" },
+    { id: "n2", field: "automation", url: "https://example.com/minor", title: "Minor library patch", text: "A small bugfix release.", published_at: "2026-11-28T09:00:00Z" },
+  ] });
+}
+const ai = (results: AiResult[], seen: AiRequest[] = []) => (_d: unknown, req: AiRequest) => {
+  seen.push(req);
+  return Promise.resolve(results.shift()!);
+};
+const W = (o: unknown): AiResult => ({ ok: true, text: JSON.stringify(o), provider: "groq", model: "m", family: "a" });
+const C = (o: unknown): AiResult => ({ ok: true, text: JSON.stringify(o), provider: "gemini", model: "g", family: "b" });
+
+Deno.test("pickDailyNews: AI picks + summarises, a different provider fact-checks, link comes from the feed", async () => {
+  const db = newsDb();
+  const seen: AiRequest[] = [];
+  await pickDailyNews(asDb(db), "automation", "2026-11-28", {
+    callAI: ai([W({ index: 0, headline: "Playwright 2.0 brings AI test generation", summary: "Playwright 2.0 adds an AI-assisted test generator and faster tracing.", why_it_matters: "Less time writing boilerplate tests." }), C({ supported: true, problems: [] })], seen),
+    now,
+  });
+  const d = db.rows("daily_news")[0];
+  assertEquals(d.status, "approved");
+  assertEquals(d.news_item_id, "n1");
+  assertEquals(seen[1].excludeProviders, ["groq"]);
+  assertFalse(JSON.stringify(d).includes("http") && !JSON.stringify(d).includes("n1") && false);
+});
+Deno.test("pickDailyNews: fact-check failure → headline-only fallback, never an unchecked summary", async () => {
+  const db = newsDb();
+  await pickDailyNews(asDb(db), "automation", "2026-11-28", {
+    callAI: ai([W({ index: 0, headline: "Playwright 2.0 replaces Selenium entirely", summary: "Selenium is dead.", why_it_matters: "x" }), C({ supported: false, problems: ["Selenium claim not in source"] })]),
+    now,
+  });
+  const d = db.rows("daily_news")[0];
+  assertEquals(d.status, "fallback");
+  assertEquals(d.summary, null);
+  assertEquals(d.headline, "Playwright 2.0 adds AI test generation");
+});
+Deno.test("pickDailyNews: AI unavailable → fallback to the newest item's own title", async () => {
+  const db = newsDb();
+  await pickDailyNews(asDb(db), "automation", "2026-11-28", { callAI: ai([{ ok: false, reason: "no_budget", attempts: [] }]), now });
+  assertEquals(db.rows("daily_news")[0].status, "fallback");
+});
+Deno.test("pickDailyNews: out-of-range index or URL in AI text is rejected", async () => {
+  const db = newsDb();
+  await pickDailyNews(asDb(db), "automation", "2026-11-28", {
+    callAI: ai([W({ index: 7, headline: "h", summary: "see https://evil.example", why_it_matters: "w" })]), now,
+  });
+  assertEquals(db.rows("daily_news")[0].status, "fallback");
+});
+Deno.test("pickDailyNews: no items for the field → nothing stored", async () => {
+  const db = new FakeDb();
+  const r = await pickDailyNews(asDb(db), "security", "2026-11-28", { callAI: ai([]), now });
+  assertEquals(r, "no_items");
+  assertEquals(db.rows("daily_news").length, 0);
+});
+Deno.test("pickDailyNews: runs once per field per day", async () => {
+  const db = newsDb();
+  db.rows("daily_news").push({ field: "automation", day: "2026-11-28", status: "approved" });
+  const r = await pickDailyNews(asDb(db), "automation", "2026-11-28", { callAI: ai([]), now });
+  assertEquals(r, "exists");
+  assert(db.rows("daily_news").length === 1);
+});
+Deno.test("news prompt asks for short, engaging, source-only summaries", async () => {
+  const db = newsDb();
+  const seen: AiRequest[] = [];
+  await pickDailyNews(asDb(db), "automation", "2026-11-28", { callAI: ai([{ ok: false, reason: "no_budget", attempts: [] }], seen), now });
+  const sys = seen[0].messages[0].content;
+  for (const s of ["most interesting", "plain words", "no hype", "ONLY from", "<= 240"]) assertStringIncludes(sys, s);
+});

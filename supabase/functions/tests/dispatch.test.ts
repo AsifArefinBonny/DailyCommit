@@ -60,3 +60,20 @@ Deno.test("custom-ready: requester is told once when their custom lesson is appr
   assert(w.bot.buttons(sends.find((s) => s.chatId === 11)).some((b) => b.text.includes("Start")));
   assertStringIncludes(sends.find((s) => s.chatId === 12)!.text!, "couldn't");
 });
+
+Deno.test("dispatch: news is added to the daily card for users with news on, with the feed's real link", async () => {
+  const w = world();
+  const today = new Date().toISOString().slice(0, 10);
+  w.db.tables.topic = [{ id: "t1", field: "automation" }];
+  w.db.tables.user_topic = [{ user_id: "u1", topic_id: "t1" }, { user_id: "u2", topic_id: "t1" }];
+  w.db.rows("app_user")[0].news_enabled = true;
+  w.db.rows("app_user")[1].news_enabled = false;
+  w.db.tables.news_item = [{ id: "n1", url: "https://example.com/pw2", title: "PW2" }];
+  w.db.tables.daily_news = [{ field: "automation", day: today, news_item_id: "n1", headline: "Playwright 2.0 brings AI test generation", summary: "It adds an AI test generator.", why_it_matters: "Less boilerplate.", status: "approved" }];
+  await runDispatch(asDb(w.db), w.bot, { pause: () => Promise.resolve() });
+  const toU1 = w.bot.log.find((l) => l.chatId === 11)!.text!;
+  const toU2 = w.bot.log.find((l) => l.chatId === 12)!.text!;
+  assertStringIncludes(toU1, "Playwright 2.0 brings AI test generation");
+  assertStringIncludes(toU1, 'href="https://example.com/pw2"');
+  assert(!toU2.includes("Playwright"), "news off → no news");
+});
