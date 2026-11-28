@@ -397,3 +397,38 @@ Marked *(builder call)* where the owner did not decide; owner may override.
 4. **Motivating copy.** Warm, varied messages for welcome, daily greeting, correct answers, lesson
    complete, streak milestones, comeback after a break, and goodbye/pause. Short, never cheesy,
    rotated so they don't repeat. (Plan 2)
+
+## 17. Owner decisions, 2026-11-29 (later)
+
+1. **Isolation & hardening (must hold before launch).** Every Mini App request carries Telegram
+   `initData`; `miniapp-api` verifies its HMAC with the bot token (≤ 24 h old) and derives the
+   user from it — client-sent ids are ignored. Every query is scoped to that user. Admin endpoints
+   check `OWNER_TELEGRAM_ID` server-side. Button callbacks use one-time tokens bound to the user
+   (`callback_action.user_id` must equal the tapping user). Input length limits and per-user rate
+   limits on all commands. An "attack" test suite covers: reading another user's history/settings
+   by id, forged/expired initData, replayed or foreign callback tokens, oversized input, admin
+   endpoints as non-owner. A security review runs before launch.
+2. **Leaderboard — honest social proof.** No fake humans. Weekly league showing real users
+   (display name or chosen nickname, opt-out supported) plus **clearly labelled AI rivals** ("🤖 Ada
+   (AI) · QA track"). AI rivals are personas from different engineering fields whose weekly XP is
+   simulated to stay near the median of real users so there is always someone to beat; they are
+   always marked as AI in every view. Until there are ≥ 20 real active users, the board shows AI
+   rivals + real users + honest platform totals ("lessons completed this week"). Friends leagues via
+   invite link.
+3. **Never repeat a lesson.** A user is only served lessons they have never completed, from their
+   chosen topics and level; tests enforce it. Before approval, a new lesson is compared to existing
+   lessons of the same topic using a free embedding model (Cloudflare `bge`), and near-duplicates are
+   rejected and rewritten on a different concept. Within a topic, the next lesson targets the
+   concept the user has seen least. Exception: wrongly answered items return once or twice as a
+   clearly labelled "Quick recall" card.
+4. **Results-driven quality loop.** History shows each past lesson with the user's answer, the
+   correct answer and explanations. If a question's miss rate is abnormal (e.g. > 70% with ≥ 10
+   answers) or it is reported, the lesson is re-reviewed by a different AI and fixed or hidden.
+5. **Explain wrong answers.** Every choice-type option carries its own `option_whys` text; picking a
+   wrong option shows why that option is wrong, then why the right one is right. `spot_bug` steps
+   carry `line_whys` for tempting lines. Stored server-side (`lesson_step.option_whys`), revealed only
+   after answering. "Explain differently" asks an AI on demand (on-demand budget, cached per step).
+6. **Answer formats.** Chat: multiple choice, true/false, fill-the-blank, predict-the-output,
+   **spot the bug (tap the line number)**, order-the-steps (tap in sequence). Mini App adds drag to
+   reorder, drag-into-buckets (categorise), match pairs, slider/estimate a number, tap a region on a
+   diagram, and step-through animations. Writers are told to mix formats per lesson.

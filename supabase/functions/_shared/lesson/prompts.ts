@@ -20,12 +20,15 @@ const SHAPE = `{
 }
 Step shapes (exact keys):
   {"widget":"read","text":string (<= ${MAX_READ_WORDS} words),"diagram_mermaid"?:string}
-  {"widget":"mcq","prompt":string,"options":[2-4 unique strings],"answer":index,"why":string,"concept":string}
+  {"widget":"mcq","prompt":string,"options":[2-4 unique strings],"option_whys":[same length as options],"answer":index,"why":string,"concept":string}
   {"widget":"true_false","prompt":string,"answer":true|false,"why":string,"concept":string}
   {"widget":"order_steps","prompt":string,"items":[3-5 strings IN THE CORRECT ORDER],"why":string,"concept":string}
-  {"widget":"fill_blank","prompt":string with exactly one "___","options":[2-4],"answer":index,"why":string,"concept":string}
-  {"widget":"code_predict","prompt":string,"code":string (<= 12 lines),"language":string,"options":[2-4],"answer":index,"why":string,"concept":string}
-  {"widget":"diagram_label","prompt":string,"diagram_mermaid":string,"options":[2-4],"answer":index,"why":string,"concept":string}`;
+  {"widget":"fill_blank","prompt":string with exactly one "___","options":[2-4],"option_whys":[...],"answer":index,"why":string,"concept":string}
+  {"widget":"code_predict","prompt":string,"code":string (<= 12 lines),"language":string,"options":[2-4],"option_whys":[...],"answer":index,"why":string,"concept":string}
+  {"widget":"diagram_label","prompt":string,"diagram_mermaid":string,"options":[2-4],"option_whys":[...],"answer":index,"why":string,"concept":string}
+  {"widget":"spot_bug","prompt":string,"code":string (<= 12 lines, exactly ONE buggy line),"language":string,"bug_line":1-based line number,"line_whys":{"<line>":"why this tempting line is fine"},"why":string,"concept":string}
+option_whys: for each option, one sentence a learner sees if they pick it — name the misconception and
+why it fails. Use "" for the correct option. Mix widget types; use spot_bug for coding topics.`;
 
 const QUALITY = `Quality bar (this lesson is the product — make it genuinely excellent):
 - Open the read step with a real-world situation a working engineer recognises (a bug, an incident,
@@ -92,6 +95,11 @@ function questionsOnly(l: LessonDraft) {
         return { idx, widget: s.widget, prompt: s.prompt, code: s.code, language: s.language, options: s.options };
       case "diagram_label":
         return { idx, widget: s.widget, prompt: s.prompt, diagram_mermaid: s.diagram_mermaid, options: s.options };
+      case "spot_bug":
+        return {
+          idx, widget: s.widget, prompt: s.prompt, language: s.language,
+          numbered_code: s.code.split("\n").map((line, k) => `${k + 1}: ${line}`).join("\n"),
+        };
       default:
         return { idx, widget: s.widget, prompt: s.prompt, options: s.options };
     }
@@ -112,7 +120,8 @@ export function reviewerPrompt(l: LessonDraft): ChatMessage[] {
         `clarity: 5 = excellent and engaging, 3 = acceptable, 1 = confusing. Put concrete fixes in notes.\n` +
         `Output ONLY a JSON object:\n` +
         `{"answers":[one entry per interactive step in order: option index (number) for mcq/fill_blank/code_predict/diagram_label, ` +
-        `true/false for true_false, the items in correct order (array of strings) for order_steps],` +
+        `true/false for true_false, the items in correct order (array of strings) for order_steps, ` +
+        `the buggy line number for spot_bug],` +
         `"factual_errors":[strings; empty if none],"clarity":1-5,"too_long":boolean,"notes":string}`,
     },
     {

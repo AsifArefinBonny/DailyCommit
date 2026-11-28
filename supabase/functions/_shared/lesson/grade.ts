@@ -9,6 +9,7 @@ export function normalizeAnswer(v: unknown): string {
 export function keyOf(s: InteractiveStep): number | boolean | string[] {
   if (s.widget === "true_false") return s.answer;
   if (s.widget === "order_steps") return s.items;
+  if (s.widget === "spot_bug") return s.bug_line;
   return s.answer;
 }
 

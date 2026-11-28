@@ -196,3 +196,11 @@ Deno.test("pipeline: attempts reset when moving to the next state", async () => 
   assertEquals(job(db).state, "review");
   assertEquals(job(db).attempts, 0);
 });
+
+Deno.test("pipeline: option explanations are stored server-side, not in client content", async () => {
+  const db = setup();
+  await runAll(db, [W(JSON.stringify(lesson)), R(goodReview)]);
+  const mcq = db.rows("lesson_step").find((s) => Number(s.idx) === 1)!;
+  assertEquals((mcq.option_whys as string[]).length, 3);
+  assertFalse("option_whys" in (mcq.content as object));
+});

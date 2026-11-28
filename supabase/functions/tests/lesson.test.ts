@@ -20,11 +20,11 @@ Deno.test("schema: code_predict and diagram_label accepted", () => {
   const l = clone();
   l.steps[4] = {
     widget: "code_predict", prompt: "What prints?", code: "print(len([1,2,3]))", language: "python",
-    options: ["3", "2"], answer: 0, why: "len counts items.", concept: "len",
+    options: ["3", "2"], option_whys: ["", "len counts all three items."], answer: 0, why: "len counts items.", concept: "len",
   };
   l.steps[3] = ({
     widget: "diagram_label", prompt: "Which box retries?", diagram_mermaid: "graph TD\n A[Client] --> B[API]",
-    options: ["Client", "API"], answer: 0, why: "The client retries.", concept: "retries",
+    options: ["Client", "API"], option_whys: ["", "The API only responds; it never retries."], answer: 0, why: "The client retries.", concept: "retries",
   });
   assertEquals(l.steps.length, 5);
   assert(LessonDraftSchema.safeParse(l).success);
@@ -193,4 +193,38 @@ Deno.test("prompts: writer adapts tone to level", () => {
 Deno.test("prompts: reviewer checklist covers ambiguity, outdated facts, weak distractors", () => {
   const sys = reviewerPrompt(LessonDraftSchema.parse(valid))[0].content;
   for (const s of ["ambiguous", "outdated", "distractor", "more than one correct"]) assertStringIncludes(sys, s);
+});
+
+// ---- per-option explanations + spot_bug (owner: show why a wrong answer is wrong) -----------
+Deno.test("schema: choice steps need one explanation per wrong option", () => {
+  assertFalse(bad((l) => delete l.steps[1].option_whys));
+  assertFalse(bad((l) => (l.steps[1].option_whys = ["", "only one"])));
+  assertFalse(bad((l) => (l.steps[1].option_whys = ["", "", "x"])), "every wrong option needs text");
+});
+Deno.test("schema: spot_bug step accepted; bug line must exist", () => {
+  const code = "def total(xs):\n    s = 0\n    for x in xs:\n        s = x\n    return s";
+  const step = { widget: "spot_bug", prompt: "Tap the buggy line", code, language: "python", bug_line: 4,
+    why: "It overwrites the sum instead of adding.", concept: "accumulators",
+    line_whys: { "2": "Initialising to 0 is correct.", "5": "Returning s is fine; s is just wrong." } };
+  assert(bad((l) => (l.steps[3] = step)));
+  assertFalse(bad((l) => (l.steps[3] = { ...step, bug_line: 9 })));
+});
+Deno.test("grade: spot_bug compares line numbers", () => {
+  assert(answersMatch("spot_bug", 4, 4));
+  assert(answersMatch("spot_bug", 4, "4"));
+  assertFalse(answersMatch("spot_bug", 4, 3));
+});
+Deno.test("prompts: writer asks for per-option explanations and documents spot_bug", () => {
+  const sys = writerPrompt(wIn)[0].content;
+  assertStringIncludes(sys, "option_whys");
+  assertStringIncludes(sys, "spot_bug");
+});
+Deno.test("prompts: reviewer sees numbered code lines for spot_bug but not the answer", () => {
+  const l = clone();
+  l.steps[3] = { widget: "spot_bug", prompt: "Tap the buggy line", code: "a = 1\nb = a +\nprint(b)", language: "python",
+    bug_line: 2, why: "Incomplete expression.", concept: "syntax", line_whys: {} };
+  const user = reviewerPrompt(LessonDraftSchema.parse(l)).find((m) => m.role === "user")!.content;
+  assertStringIncludes(user, "2: b = a +");
+  assertFalse(user.includes("bug_line"));
+  assertFalse(user.includes("line_whys"));
 });

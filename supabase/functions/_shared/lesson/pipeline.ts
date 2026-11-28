@@ -197,13 +197,16 @@ function stepRow(lessonId: string, topicSlug: string, s: Step, idx: number) {
   if (s.widget === "read") {
     return {
       lesson_id: lessonId, idx, widget: s.widget, content: { text: s.text },
-      answer: null, why: null, concept_tag: null, diagram_mermaid: s.diagram_mermaid ?? null,
+      answer: null, why: null, concept_tag: null, diagram_mermaid: s.diagram_mermaid ?? null, option_whys: null,
     };
   }
-  const { answer: _a, why, concept, ...content } = s as Step & { answer?: unknown; why: string; concept: string };
+  const {
+    answer: _a, bug_line: _b, option_whys, line_whys, why, concept, ...content
+  } = s as Step & { answer?: unknown; bug_line?: number; option_whys?: string[]; line_whys?: Record<string, string>; why: string; concept: string };
   return {
     lesson_id: lessonId, idx, widget: s.widget, content,
     answer: keyOf(s), why, concept_tag: `${topicSlug}:${slugify(concept)}`,
+    option_whys: option_whys ?? (line_whys && Object.keys(line_whys).length ? line_whys : null),
     diagram_mermaid: s.widget === "diagram_label" ? s.diagram_mermaid : null,
   };
 }

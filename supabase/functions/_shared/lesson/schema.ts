@@ -32,6 +32,8 @@ const mermaid = z.string().max(1200)
 const prompt = z.string().min(3).max(200);
 const why = z.string().min(3).max(240);
 const concept = z.string().min(2).max(60);
+/** One explanation per option: why that option is wrong (the entry for the correct option may be empty). */
+const optionWhys = z.array(z.string().max(200)).min(2).max(4);
 const options = z.array(z.string().min(1).max(60)).min(2).max(4)
   .refine((o) => new Set(o.map((x) => x.trim().toLowerCase())).size === o.length, "options must be unique");
 
@@ -41,7 +43,7 @@ const ReadStep = z.object({
   diagram_mermaid: mermaid.optional(),
 });
 const McqStep = z.object({
-  widget: z.literal("mcq"), prompt, options, answer: z.number().int().min(0), why, concept,
+  widget: z.literal("mcq"), prompt, options, option_whys: optionWhys, answer: z.number().int().min(0), why, concept,
 });
 const TrueFalseStep = z.object({
   widget: z.literal("true_false"), prompt, answer: z.boolean(), why, concept,
@@ -55,20 +57,29 @@ const OrderStep = z.object({
 const FillStep = z.object({
   widget: z.literal("fill_blank"),
   prompt: prompt.refine((p) => p.split("___").length === 2, 'prompt must contain exactly one "___"'),
-  options, answer: z.number().int().min(0), why, concept,
+  options, option_whys: optionWhys, answer: z.number().int().min(0), why, concept,
 });
 const CodeStep = z.object({
   widget: z.literal("code_predict"), prompt,
   code: z.string().min(1).max(600).refine((c) => c.split("\n").length <= 12, "code must be <= 12 lines"),
-  language: z.string().min(1).max(20), options, answer: z.number().int().min(0), why, concept,
+  language: z.string().min(1).max(20), options, option_whys: optionWhys, answer: z.number().int().min(0), why, concept,
+});
+const SpotBugStep = z.object({
+  widget: z.literal("spot_bug"), prompt,
+  code: z.string().min(1).max(600).refine((c) => c.split("\n").length <= 12, "code must be <= 12 lines"),
+  language: z.string().min(1).max(20),
+  bug_line: z.number().int().min(1),
+  /** optional: why a tempting non-buggy line is fine, keyed by line number */
+  line_whys: z.record(z.string(), z.string().max(200)).default({}),
+  why, concept,
 });
 const DiagramStep = z.object({
-  widget: z.literal("diagram_label"), prompt, diagram_mermaid: mermaid, options,
+  widget: z.literal("diagram_label"), prompt, diagram_mermaid: mermaid, options, option_whys: optionWhys,
   answer: z.number().int().min(0), why, concept,
 });
 
 export const StepSchema = z.discriminatedUnion("widget", [
-  ReadStep, McqStep, TrueFalseStep, OrderStep, FillStep, CodeStep, DiagramStep,
+  ReadStep, McqStep, TrueFalseStep, OrderStep, FillStep, CodeStep, DiagramStep, SpotBugStep,
 ]);
 export type Step = z.infer<typeof StepSchema>;
 export type InteractiveStep = Exclude<Step, { widget: "read" }>;
@@ -89,6 +100,16 @@ export const LessonDraftSchema = z.object({
   l.steps.forEach((s, i) => {
     if ("options" in s && "answer" in s && typeof s.answer === "number" && s.answer >= s.options.length) {
       ctx.addIssue({ code: "custom", message: "answer index out of range", path: ["steps", i, "answer"] });
+    }
+    if ("options" in s && "option_whys" in s) {
+      if (s.option_whys.length !== s.options.length) {
+        ctx.addIssue({ code: "custom", message: "option_whys must have one entry per option", path: ["steps", i, "option_whys"] });
+      } else if (s.option_whys.some((w, k) => k !== s.answer && w.trim().length < 3)) {
+        ctx.addIssue({ code: "custom", message: "every wrong option needs an explanation in option_whys", path: ["steps", i, "option_whys"] });
+      }
+    }
+    if (s.widget === "spot_bug" && s.bug_line > s.code.split("\n").length) {
+      ctx.addIssue({ code: "custom", message: "bug_line is beyond the code", path: ["steps", i, "bug_line"] });
     }
   });
   if (URL_RE.test(JSON.stringify(l))) {

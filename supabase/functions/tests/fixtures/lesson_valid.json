@@ -11,10 +11,19 @@
     {
       "widget": "mcq",
       "prompt": "Your client retries a POST /orders that timed out. What can happen?",
-      "options": ["A duplicate order is created", "Nothing, POST is always safe", "The server rejects all retries"],
+      "options": [
+        "A duplicate order is created",
+        "Nothing, POST is always safe",
+        "The server rejects all retries"
+      ],
       "answer": 0,
       "why": "POST is not idempotent, so a retry can repeat the side effect unless an idempotency key is used.",
-      "concept": "idempotency"
+      "concept": "idempotency",
+      "option_whys": [
+        "",
+        "POST is not idempotent by default; a retry repeats its side effect.",
+        "Servers accept retries unless they deduplicate them."
+      ]
     },
     {
       "widget": "true_false",
@@ -26,17 +35,31 @@
     {
       "widget": "order_steps",
       "prompt": "Order the steps of a safe retry with an idempotency key.",
-      "items": ["Client generates a unique key", "Client sends POST with the key", "Server stores result under the key", "Retry with same key returns stored result"],
+      "items": [
+        "Client generates a unique key",
+        "Client sends POST with the key",
+        "Server stores result under the key",
+        "Retry with same key returns stored result"
+      ],
       "why": "The server deduplicates by key, so the retry replays the first result instead of acting again.",
       "concept": "idempotency keys"
     },
     {
       "widget": "fill_blank",
       "prompt": "A test for retry safety should assert that only ___ order exists after two identical requests.",
-      "options": ["one", "two", "zero"],
+      "options": [
+        "one",
+        "two",
+        "zero"
+      ],
       "answer": 0,
       "why": "Idempotent handling means the second request has no extra effect.",
-      "concept": "idempotency testing"
+      "concept": "idempotency testing",
+      "option_whys": [
+        "",
+        "Two orders means the retry was not deduplicated.",
+        "Zero means the first request was lost, not deduplicated."
+      ]
     }
   ]
 }
