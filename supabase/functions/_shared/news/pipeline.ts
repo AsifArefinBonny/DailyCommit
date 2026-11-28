@@ -62,8 +62,10 @@ function checkPrompt(source: Item, draft: { headline: string; summary: string; w
   return [
     {
       role: "system" as const,
-      content: "You are a strict fact-checker. Decide if every claim in the briefing is directly supported by the " +
-        'SOURCE text. Output ONLY JSON: {"supported": boolean, "problems": string[]}',
+      content: "You are a strict fact-checker. Every factual claim in the Headline and Summary must be directly " +
+        "supported by the SOURCE text (numbers, names, what was released/changed). 'Why it matters' is a reasonable " +
+        "inference for engineers — accept it unless it contradicts the source or invents facts. " +
+        'Output ONLY JSON: {"supported": boolean, "problems": string[]}',
     },
     {
       role: "user" as const,
@@ -83,8 +85,14 @@ export async function pickDailyNews(
 ): Promise<"exists" | "no_items" | "approved" | "fallback"> {
   const ai = deps.callAI ?? ((d, r) => callAI(d, r));
   const now = deps.now ?? new Date();
-  const { data: existing } = await db.from("daily_news").select("field").eq("field", field).eq("day", day).maybeSingle();
-  if (existing) return "exists";
+  const { data: existing } = await db.from("daily_news").select("id, status, note").eq("field", field).eq("day", day).maybeSingle();
+  if (existing) {
+    const e = existing as { id: string; status: string; note: string | null };
+    // capacity problems are retried on a later run; a failed fact-check is final for the day
+    const retryable = e.status === "fallback" && /^(ai: |check: )?(no_budget|all_failed)\b|^ai: /.test(e.note ?? "");
+    if (!retryable) return "exists";
+    await db.from("daily_news").delete().eq("id", e.id);
+  }
   const since = new Date(now.getTime() - 36 * 3_600_000).toISOString();
   const { data } = await db.from("news_item").select("*").eq("field", field).gte("published_at", since)
     .order("published_at", { ascending: false }).limit(CANDIDATES);
@@ -93,7 +101,7 @@ export async function pickDailyNews(
 
   const fallback = async (reason: string) => {
     await db.from("daily_news").insert({
-      field, day, news_item_id: items[0].id, headline: items[0].title.slice(0, 120), summary: null, why_it_matters: null,
+      field, day, news_item_id: items[0].id, headline: cleanTitle(items[0].title).slice(0, 120), summary: null, why_it_matters: null,
       status: "fallback", note: reason.slice(0, 300),
     });
     return "fallback" as const;
@@ -125,4 +133,10 @@ export async function pickDailyNews(
     status: "approved", writer: `${w.provider}/${w.model}`, checker: c.ok ? `${c.provider}/${c.model}` : null,
   });
   return "approved";
+}
+
+/** Google News titles end with " - Publisher"; drop it for a cleaner headline. */
+export function cleanTitle(t: string): string {
+  const m = t.match(/^(.{20,}?)\s[-–|]\s[^-–|]{2,40}$/);
+  return (m ? m[1] : t).trim();
 }

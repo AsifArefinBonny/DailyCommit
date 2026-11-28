@@ -110,3 +110,33 @@ Deno.test("news prompt asks for short, engaging, source-only summaries", async (
   const sys = seen[0].messages[0].content;
   for (const s of ["most interesting", "plain words", "no hype", "ONLY from", "<= 240"]) assertStringIncludes(sys, s);
 });
+
+Deno.test("pickDailyNews: a fallback caused by no capacity is retried later and upgraded", async () => {
+  const db = newsDb();
+  db.rows("daily_news").push({ id: "x", field: "automation", day: "2026-11-28", status: "fallback", note: "check: no_budget" });
+  const r = await pickDailyNews(asDb(db), "automation", "2026-11-28", {
+    callAI: ai([W({ index: 0, headline: "Playwright 2.0 brings AI test generation", summary: "Playwright 2.0 adds an AI-assisted test generator.", why_it_matters: "Saves time." }), C({ supported: true, problems: [] })]),
+    now,
+  });
+  assertEquals(r, "approved");
+  assertEquals(db.rows("daily_news").filter((d) => d.field === "automation").length, 1);
+  assertEquals(db.rows("daily_news")[0].status, "approved");
+});
+Deno.test("pickDailyNews: a fallback from a failed fact-check is final (not retried)", async () => {
+  const db = newsDb();
+  db.rows("daily_news").push({ id: "x", field: "automation", day: "2026-11-28", status: "fallback", note: "check: claim not in source" });
+  assertEquals(await pickDailyNews(asDb(db), "automation", "2026-11-28", { callAI: ai([]), now }), "exists");
+});
+Deno.test("news: checker verifies facts; 'why it matters' only must not contradict", async () => {
+  const db = newsDb();
+  const seen: AiRequest[] = [];
+  await pickDailyNews(asDb(db), "automation", "2026-11-28", {
+    callAI: ai([W({ index: 0, headline: "h", summary: "s", why_it_matters: "w" }), C({ supported: true, problems: [] })], seen), now,
+  });
+  assertStringIncludes(seen[1].messages[0].content, "reasonable inference");
+});
+Deno.test("news: fallback headline drops a trailing ' - Publisher'", async () => {
+  const db = new FakeDb({ news_item: [{ id: "n9", field: "security", url: "https://x.example/a", title: "CISA adds Drupal flaw to KEV catalog - Security Affairs", text: "t", published_at: "2026-11-28T10:00:00Z" }] });
+  await pickDailyNews(asDb(db), "security", "2026-11-28", { callAI: ai([{ ok: false, reason: "no_budget", attempts: [] }]), now });
+  assertEquals(db.rows("daily_news")[0].headline, "CISA adds Drupal flaw to KEV catalog");
+});
