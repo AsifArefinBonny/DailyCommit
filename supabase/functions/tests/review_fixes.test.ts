@@ -178,3 +178,14 @@ Deno.test("writer retry is told exactly what was wrong last time", async () => {
   });
   assert(prompt.includes("read step must be <= 60 words"), "previous validation error fed back");
 });
+
+Deno.test("a slow model (timeout) is backed off; the provider is not paused", async () => {
+  const db = bdb({ ai_provider_state: [{ provider: "groq", disabled_until: null, consecutive_failures: 2 }] });
+  const r = await callAI(asDb(db), base, {
+    providers: [P], sleep: noSleep, now: () => new Date("2026-11-29T10:00:00Z"),
+    complete: (_p, m) => Promise.resolve(m === "m1" ? { ok: false, cls: "timeout", reason: "no response in 35000 ms", latencyMs: 35000 } as CompletionResult : OK),
+  });
+  assert(r.ok);
+  assertEquals(db.rows("ai_provider_state").find((s) => s.provider === "groq")?.disabled_until ?? null, null);
+  assert(db.rows("ai_model").find((x) => x.model_id === "m1")?.disabled_until);
+});

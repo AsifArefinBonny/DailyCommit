@@ -217,7 +217,7 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
       });
       continue;
     }
-    if (r.cls === "rate_limited" || r.cls === "model_unavailable" || r.cls === "invalid_output") {
+    if (r.cls === "rate_limited" || r.cls === "model_unavailable" || r.cls === "invalid_output" || r.cls === "timeout") {
       // model-level trouble (busy, overloaded, empty reply): back this model off and try the next one
       const backoff = r.cls === "rate_limited" ? RATE_LIMIT_BACKOFF_MS : MODEL_TROUBLE_BACKOFF_MS;
       await db.from("ai_model").upsert(
