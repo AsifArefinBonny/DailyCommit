@@ -261,6 +261,8 @@ Deno.test("scheduler: bot-setup registers the webhook with the secret and sets c
   assert(hook.body.includes("https://proj.supabase.co/functions/v1/telegram-webhook"));
   assert(hook.body.includes("wh-secret-123456"));
   assert(calls.some((c) => c.method === "setMyCommands"));
+  const menu = calls.find((c) => c.method === "setChatMenuButton")!;
+  assert(menu.body.includes("asifarefinbonny.github.io/DailyCommit/app/"), "menu button opens the Mini App");
   const detail = JSON.stringify(await res.json());
   assert(!detail.includes("FAKE_TEST_BOT_TOKEN"), "token never in the response");
 });

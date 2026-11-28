@@ -420,3 +420,7 @@ import_map = "./functions/deno.json"
 [functions.scheduler]
 verify_jwt = false
 import_map = "./functions/deno.json"
+
+[functions.miniapp-api]
+verify_jwt = false
+import_map = "./functions/deno.json"

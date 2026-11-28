@@ -14,6 +14,7 @@ export const DESCRIPTION =
   "checked by two AIs before you see them. Build a streak, see why every wrong answer is wrong, " +
   "and learn more whenever you like. Free. No sign-up.";
 export const SHORT_DESCRIPTION = "5-minute interactive tech lessons daily. Streaks, explanations, free.";
+export const MINIAPP_URL = "https://asifarefinbonny.github.io/DailyCommit/app/";
 export const LOGO_URL = "https://raw.githubusercontent.com/AsifArefinBonny/DailyCommit/main/assets/brand/avatar-512.png";
 
 export async function setupBot(
@@ -40,6 +41,7 @@ export async function setupBot(
   await post("setMyCommands", { commands: COMMANDS });
   await post("setMyDescription", { description: DESCRIPTION });
   await post("setMyShortDescription", { short_description: SHORT_DESCRIPTION });
+  await post("setChatMenuButton", { menu_button: { type: "web_app", text: "Open app", web_app: { url: MINIAPP_URL } } });
   // Profile photo (supported on recent Bot API versions; otherwise set via @BotFather /setuserpic).
   try {
     const img = await f(LOGO_URL);

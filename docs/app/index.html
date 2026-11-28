@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>DailyCommit</title>
+  <meta name="robots" content="noindex">
+  <link rel="icon" href="../brand/logo-mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://telegram.org/js/telegram-web-app.js?59"></script>
+  <script src="https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <img src="../brand/logo-mark.svg" alt="" class="logo">
+    <span class="brand">Daily<b>Commit</b></span>
+    <span id="streak" class="streak" hidden>🔥 <b>0</b></span>
+  </header>
+  <main id="view" aria-live="polite"><div class="loading">Loading…</div></main>
+  <nav class="tabs" id="tabs">
+    <a href="#/home" data-tab="home">🏠<span>Home</span></a>
+    <a href="#/learn" data-tab="learn">📘<span>Learn</span></a>
+    <a href="#/progress" data-tab="progress">📊<span>Progress</span></a>
+    <a href="#/board" data-tab="board">🏆<span>League</span></a>
+    <a href="#/settings" data-tab="settings">⚙️<span>Settings</span></a>
+  </nav>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="app.js"></script>
+</body>
+</html>

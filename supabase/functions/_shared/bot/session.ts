@@ -2,6 +2,7 @@ import type { Db } from "../db.ts";
 import { answersMatch } from "../lesson/grade.ts";
 import { line, MILESTONES } from "./copy.ts";
 import { pickLesson } from "./serve.ts";
+import { MINIAPP_URL } from "./setup.ts";
 import { body, choices, header, result, type StepRow } from "./render.ts";
 import { type Bot, esc, type Keyboard } from "./tg.ts";
 import { cb, consumeToken, newToken, type TokenRow } from "./tokens.ts";
@@ -167,12 +168,13 @@ export async function finish(ctx: Ctx, user: AppUser, ulId: string) {
     inline_keyboard: [
       row({ text: "▶ Next lesson", callback_data: cb(next) }),
       row({ text: "📊 Progress", callback_data: cb(prog) }, { text: "💬 Feedback", callback_data: cb(fb) }),
+      [{ text: "✨ Open the app", web_app: { url: MINIAPP_URL } } as unknown as { text: string; callback_data: string }],
     ],
   });
 }
 
 /** Tiny SM-2-style schedule per concept: right → longer gap, wrong → see it again tomorrow. */
-async function updateReview(db: Db, userId: string, concept: string, stepId: string, ok: boolean) {
+export async function updateReview(db: Db, userId: string, concept: string, stepId: string, ok: boolean) {
   const { data } = await db.from("review_item").select("*").eq("user_id", userId).eq("concept_tag", concept).maybeSingle();
   const cur = data as { interval_days: number; repetitions: number; ease: number } | null;
   const reps = ok ? (cur?.repetitions ?? 0) + 1 : 0;

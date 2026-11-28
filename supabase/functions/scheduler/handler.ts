@@ -8,13 +8,14 @@ import { tgSend, type TgResult } from "../_shared/telegram.ts";
 import type { Bot } from "../_shared/bot/tg.ts";
 import { runCustomReady, runDispatch, runNudge } from "../_shared/bot/dispatch.ts";
 import { setupBot } from "../_shared/bot/setup.ts";
+import { runRivals } from "../_shared/miniapp/rivals.ts";
 import { getEnv } from "../_shared/env.ts";
 import { planBankJobs } from "../_shared/lesson/planner.ts";
 import { advanceJob, type AiJob, type JobState } from "../_shared/lesson/pipeline.ts";
 
 export const JOBS = [
   "ai-jobs", "bank-plan", "catalog-sync", "cleanup", "model-discovery", "daily-report",
-  "dispatch", "nudge", "custom-ready", "bot-setup",
+  "dispatch", "nudge", "custom-ready", "bot-setup", "rivals",
 ] as const;
 export type JobName = typeof JOBS[number];
 
@@ -118,6 +119,10 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
       case "custom-ready": {
         const r = await runCustomReady(db, needBot(deps));
         return { status: r.sent ? "ok" : "skipped", detail: r };
+      }
+      case "rivals": {
+        const r = await runRivals(db);
+        return { status: "ok", detail: r };
       }
       case "bot-setup": {
         const r = await setupBot(

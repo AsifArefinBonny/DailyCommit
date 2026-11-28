@@ -261,3 +261,15 @@ Deno.test("router: a crash while handling is logged to app_error (admin Issues) 
   assertStringIncludes(String(e.message), "telegram down");
   assertFalse(String(e.message).includes("gsk_topsecretvalue99"));
 });
+
+Deno.test("bot: finish card offers the Mini App", async () => {
+  const w = world();
+  await startLesson(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Continue")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Duplicate")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Next")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("True")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Finish")));
+  const app = (w.bot.last().kb?.inline_keyboard ?? []).flat().find((b) => b.text.includes("Open the app"));
+  assert(app?.web_app?.url.includes("/DailyCommit/app/"));
+});
