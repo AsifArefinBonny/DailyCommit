@@ -432,3 +432,16 @@ Marked *(builder call)* where the owner did not decide; owner may override.
    **spot the bug (tap the line number)**, order-the-steps (tap in sequence). Mini App adds drag to
    reorder, drag-into-buckets (categorise), match pairs, slider/estimate a number, tap a region on a
    diagram, and step-through animations. Writers are told to mix formats per lesson.
+
+## 18. In-app feedback (owner request, 2026-11-29)
+
+- **Bot:** `/feedback` command, a "💬 Feedback" button in the main menu and on every lesson finish
+  card. Flow: choose type (🐞 Bug / 💡 Idea / ❤️ Praise) → type a message → optional screenshot →
+  "Thanks!" confirmation. A bug raised from a lesson auto-attaches `lesson_id` / `step_id`.
+- **Data:** `feedback(id, user_id, type, message ≤ 2000 chars, photo_file_id, lesson_id, step_id,
+  status new|in_progress|done|wont_fix, owner_reply, replied_at, created_at)`; RLS private; per-user
+  rate limit (e.g. 5/day) to prevent spam.
+- **Owner:** instant Telegram notice per new item (deduped bursts); admin panel "Feedback" inbox with
+  filters (type, status), lesson link, status changes, and **Reply** which sends the owner's text to
+  the user through the bot and stores it. Daily report includes counts of new feedback.
+- Built in Plan 2 (bot flow + table + owner notice) and Plan 5 (admin inbox + reply).
