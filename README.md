@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/brand/logo-horizontal.svg" alt="DailyCommit" width="520">
+  <picture>
+    <source srcset="assets/brand/logo-horizontal-dark.svg" media="(prefers-color-scheme: dark)">
+    <img src="assets/brand/logo-horizontal.svg" alt="DailyCommit" width="520">
+  </picture>
 </p>
 
 **DailyCommit** is a free, Brilliant-style micro-learning bot that lives inside Telegram.

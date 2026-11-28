@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 300" role="img" aria-labelledby="t">
+  <title id="t">DailyCommit</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4F46E5"/>
+      <stop offset="1" stop-color="#0EA5A4"/>
+    </linearGradient>
+    <linearGradient id="word" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#4F46E5"/>
+      <stop offset="1" stop-color="#0EA5A4"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(22 22) scale(0.5)">
+    <rect width="512" height="512" rx="116" fill="url(#bg)"/>
+    <path d="M132 276 L214 352 L380 172" fill="none" stroke="#FFFFFF" stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="132" cy="276" r="34" fill="#FFFFFF"/><circle cx="132" cy="276" r="15" fill="#4F46E5"/>
+    <circle cx="214" cy="352" r="34" fill="#FFFFFF"/><circle cx="214" cy="352" r="15" fill="#3B82C4"/>
+    <circle cx="380" cy="172" r="44" fill="#FFFFFF"/><circle cx="380" cy="172" r="20" fill="#0EA5A4"/>
+    <path d="M398 92 l8 20 20 8 -20 8 -8 20 -8 -20 -20 -8 20 -8z" fill="#FDE68A"/>
+  </g>
+  <text x="318" y="178" font-family="'Inter','SF Pro Display','Segoe UI',Helvetica,Arial,sans-serif"
+        font-size="132" font-weight="800" letter-spacing="-4" fill="#E2E8F0">Daily<tspan fill="#0D9488">Commit</tspan></text>
+  <text x="324" y="240" font-family="'Inter','SF Pro Text','Segoe UI',Helvetica,Arial,sans-serif"
+        font-size="38" font-weight="500" letter-spacing="1" fill="#94A3B8">5 minutes a day. Real skills, compounding.</text>
+</svg>
