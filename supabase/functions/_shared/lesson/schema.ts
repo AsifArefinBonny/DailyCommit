@@ -31,10 +31,10 @@ const mermaid = z.string().max(1200)
 
 const prompt = z.string().min(3).max(200);
 const why = z.string().min(3).max(240);
-const concept = z.string().min(2).max(60);
+const concept = z.string().min(2).max(80);
 /** One explanation per option: why that option is wrong (the entry for the correct option may be empty). */
 const optionWhys = z.array(z.string().max(200)).min(2).max(4);
-const options = z.array(z.string().min(1).max(60)).min(2).max(4)
+const options = z.array(z.string().min(1).max(120)).min(2).max(4)
   .refine((o) => new Set(o.map((x) => x.trim().toLowerCase())).size === o.length, "options must be unique");
 
 const ReadStep = z.object({

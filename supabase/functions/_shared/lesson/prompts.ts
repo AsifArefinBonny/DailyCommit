@@ -20,7 +20,7 @@ const SHAPE = `{
 }
 Step shapes (exact keys):
   {"widget":"read","text":string (<= ${MAX_READ_WORDS} words),"diagram_mermaid"?:string}
-  {"widget":"mcq","prompt":string,"options":[2-4 unique strings],"option_whys":[same length as options],"answer":index,"why":string,"concept":string}
+  {"widget":"mcq","prompt":string,"options":[2-4 unique strings, each <= 120 chars; prefer short],"option_whys":[same length as options],"answer":index,"why":string,"concept":string}
   {"widget":"true_false","prompt":string,"answer":true|false,"why":string,"concept":string}
   {"widget":"order_steps","prompt":string,"items":[3-5 strings IN THE CORRECT ORDER],"why":string,"concept":string}
   {"widget":"fill_blank","prompt":string with exactly one "___","options":[2-4],"option_whys":[...],"answer":index,"why":string,"concept":string}

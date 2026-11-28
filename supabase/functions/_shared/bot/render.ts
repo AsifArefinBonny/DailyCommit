@@ -36,10 +36,16 @@ export function choices(s: StepRow, picked: number[] = []): [string, string][] {
         .filter(([, arg]) => !picked.includes(Number(arg)));
     case "read":
       return [];
-    default:
-      return ((c.options as string[]) ?? []).map((o, i) => [o.slice(0, 60), String(i)]);
+    default: {
+      const opts = (c.options as string[]) ?? [];
+      return opts.map((o, i) => [lettered(opts) ? LETTERS[i] : o, String(i)]);
+    }
   }
 }
+
+const LETTERS = ["A", "B", "C", "D"];
+/** Long options read badly on buttons: list them in the text and use A/B/C/D buttons. */
+const lettered = (opts: string[]) => opts.some((o) => o.length > 32);
 
 /** Deterministic shuffle of order_steps items (never the correct order when avoidable). */
 export function shuffled(s: StepRow): number[] {
@@ -62,15 +68,21 @@ export function body(s: StepRow, picked: number[] = []): string {
       return esc(c.text);
     case "spot_bug":
       return `${esc(c.prompt)}\n<pre>${String(c.code ?? "").split("\n").map((l, i) => `${i + 1} │ ${esc(l)}`).join("\n")}</pre>`;
-    case "code_predict":
-      return `${esc(c.prompt)}\n<pre>${esc(c.code)}</pre>`;
+    case "code_predict": {
+      const opts = (c.options as string[]) ?? [];
+      const list = lettered(opts) ? "\n" + opts.map((o, i) => `${LETTERS[i]}) ${esc(o)}`).join("\n") : "";
+      return `${esc(c.prompt)}\n<pre>${esc(c.code)}</pre>${list}`;
+    }
     case "order_steps": {
       const items = c.items as string[];
       const sofar = picked.length ? `\n\nYour order: ${picked.map((i, k) => `${k + 1}. ${esc(items[i])}`).join("  ")}` : "";
       return `${esc(c.prompt)}\n<i>Tap the steps in the right order.</i>${sofar}`;
     }
-    default:
-      return esc(c.prompt);
+    default: {
+      const opts = (c.options as string[]) ?? [];
+      const list = lettered(opts) ? "\n\n" + opts.map((o, i) => `${LETTERS[i]}) ${esc(o)}`).join("\n") : "";
+      return `${esc(c.prompt)}${list}`;
+    }
   }
 }
 

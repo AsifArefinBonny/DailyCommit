@@ -445,3 +445,16 @@ Marked *(builder call)* where the owner did not decide; owner may override.
   filters (type, status), lesson link, status changes, and **Reply** which sends the owner's text to
   the user through the bot and stores it. Daily report includes counts of new feedback.
 - Built in Plan 2 (bot flow + table + owner notice) and Plan 5 (admin inbox + reply).
+
+## 19. Admin "Issues" page and AI test users (owner request, 2026-11-29)
+
+- **Issues page (admin):** one list merging `app_error` (crashes users hit, with redacted stack),
+  failed/errored `job_run`, `ai_call_log` errors grouped by provider/model/class, `alert_log`, and
+  feedback of type bug. Filters: source, open/resolved, last 24h/7d. Each row has **"Copy for Claude"**
+  (a redacted, self-contained text block: what happened, when, where, context) and **Resolve**.
+- **AI rivals / AI test users:** personas from different engineering fields that (a) appear on the
+  leaderboard **always labelled 🤖 AI**, with realistic imperfect results (wrong answers, off days,
+  occasional streak breaks), and (b) periodically take real lessons through the same pipeline and
+  file feedback (bugs, confusing questions, improvement ideas) stored with `feedback.source =
+  'ai_tester'` and shown tagged in the admin inbox — never mixed with real user feedback or
+  presented as human.
