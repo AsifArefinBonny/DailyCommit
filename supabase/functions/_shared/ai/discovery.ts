@@ -1,5 +1,5 @@
 import type { Db } from "../db.ts";
-import { PROVIDERS, type ProviderDef, type Role } from "../config/providers.ts";
+import { PROVIDERS, type ProviderDef, resolveBaseUrl, type Role } from "../config/providers.ts";
 import { getOptionalEnv } from "../env.ts";
 import { type Alert, notifyOwner } from "../alert.ts";
 import { log } from "../log.ts";
@@ -68,13 +68,14 @@ export async function discoverModels(
 
   for (const p of providers) {
     const key = getOptionalEnv(p.apiKeyEnv);
-    if (!key) {
+    const baseUrl = resolveBaseUrl(p, getOptionalEnv);
+    if (!key || !baseUrl || p.discovery === false) {
       out[p.id] = { skipped: true, added: [], retired: [], total: 0 };
       continue;
     }
     let listed: ListedModel[];
     try {
-      const res = await f(`${p.baseUrl}/models`, { headers: { Authorization: `Bearer ${key}`, ...p.extraHeaders } });
+      const res = await f(`${baseUrl}/models`, { headers: { Authorization: `Bearer ${key}`, ...p.extraHeaders } });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const j = await res.json();
       listed = ((j?.data ?? []) as ListedModel[]).map((m) => ({ ...m, id: String(m.id).replace(/^models\//, "") }));

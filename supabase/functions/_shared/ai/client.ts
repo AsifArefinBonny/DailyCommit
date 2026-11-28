@@ -1,4 +1,4 @@
-import type { ProviderDef } from "../config/providers.ts";
+import { type ProviderDef, resolveBaseUrl } from "../config/providers.ts";
 import { getOptionalEnv } from "../env.ts";
 import { classifyHttpError, type ErrorClass } from "../errors.ts";
 
@@ -30,12 +30,14 @@ export async function chatCompletion(
   const t0 = Date.now();
   const key = getOptionalEnv(p.apiKeyEnv);
   if (!key) return { ok: false, cls: "auth", reason: `${p.apiKeyEnv} not set`, latencyMs: 0 };
+  const baseUrl = resolveBaseUrl(p, getOptionalEnv);
+  if (!baseUrl) return { ok: false, cls: "auth", reason: `base URL env missing for ${p.id}`, latencyMs: 0 };
 
   const attempt = async (withJson: boolean): Promise<CompletionResult> => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 35_000);
     try {
-      const res = await f(`${p.baseUrl}/chat/completions`, {
+      const res = await f(`${baseUrl}/chat/completions`, {
         method: "POST",
         signal: ctrl.signal,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...p.extraHeaders },

@@ -21,8 +21,14 @@ Deno.test("catalog: every topic has 5-10 concepts", () => {
     assert(t.concepts.length >= 5 && t.concepts.length <= 10, `${t.slug}: ${t.concepts.length}`);
   }
 });
-Deno.test("providers: only openrouter, groq, gemini", () => {
-  assertEquals(PROVIDERS.map((p) => p.id).sort(), ["gemini", "groq", "openrouter"]);
+Deno.test("providers: openrouter, groq, gemini, cloudflare", () => {
+  assertEquals(PROVIDERS.map((p) => p.id).sort(), ["cloudflare", "gemini", "groq", "openrouter"]);
+});
+Deno.test("providers: cloudflare stays far below its 10k-neuron free day (<= 40 requests)", () => {
+  const cf = PROVIDERS.find((p) => p.id === "cloudflare")!;
+  assert(cf.dailyRequestLimit <= 40);
+  assertEquals(cf.discovery, false);
+  for (const m of cf.models) assert(m.id.startsWith("@cf/"), m.id);
 });
 Deno.test("providers: every openrouter model is :free", () => {
   const or = PROVIDERS.find((p) => p.id === "openrouter")!;
@@ -83,6 +89,7 @@ Deno.test("catalog: ~30-40 topics total (bank budget assumption)", () => {
 Deno.test("providers: https base URLs and key env names are known secrets", () => {
   for (const p of PROVIDERS) {
     assert(p.baseUrl.startsWith("https://"), p.id);
+    assert(!/[a-f0-9]{32}/.test(p.baseUrl), "account ids come from env, not code");
     assert((SECRET_ENV_NAMES as readonly string[]).includes(p.apiKeyEnv), p.apiKeyEnv);
   }
 });

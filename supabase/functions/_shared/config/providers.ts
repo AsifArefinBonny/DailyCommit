@@ -12,7 +12,7 @@ export interface ModelDef {
   extraBody?: Record<string, unknown>;
 }
 export interface ProviderDef {
-  id: "openrouter" | "groq" | "gemini";
+  id: "openrouter" | "groq" | "gemini" | "cloudflare";
   baseUrl: string;
   apiKeyEnv: string;
   dailyRequestLimit: number;
@@ -26,6 +26,19 @@ export interface ProviderDef {
   quotaScope?: "account" | "model";
   /** extra request fields for every call to this provider (e.g. low reasoning effort) */
   extraBody?: Record<string, unknown>;
+  /** false when the provider has no OpenAI-style /models list (skip daily discovery) */
+  discovery?: boolean;
+}
+
+/** Fill {ENV_NAME} placeholders in a base URL from env; undefined if any is missing. */
+export function resolveBaseUrl(p: ProviderDef, env: (k: string) => string | undefined): string | undefined {
+  let missing = false;
+  const url = p.baseUrl.replace(/\{([A-Z0-9_]+)\}/g, (_m, k: string) => {
+    const v = env(k);
+    if (!v) missing = true;
+    return v ?? "";
+  });
+  return missing ? undefined : url;
 }
 
 export const PROVIDERS: ProviderDef[] = [
@@ -68,6 +81,22 @@ export const PROVIDERS: ProviderDef[] = [
     models: [
       { id: "nvidia/nemotron-3-ultra-550b-a55b:free", roles: ["writer", "reviewer"], family: "nemotron" },
       { id: "google/gemma-4-31b-it:free", roles: ["reviewer", "helper"], family: "gemma" },
+    ],
+  },
+  {
+    // Workers Free plan: 10,000 neurons/day, hard-capped (never billed without a paid plan).
+    // ~150–350 neurons per lesson-sized call → 40 requests/day keeps us well inside.
+    id: "cloudflare",
+    baseUrl: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1",
+    apiKeyEnv: "CLOUDFLARE_API_TOKEN",
+    quotaScope: "account",
+    dailyRequestLimit: 40,
+    perMinuteLimit: 10,
+    supportsJsonMode: false,
+    discovery: false,
+    models: [
+      { id: "@cf/openai/gpt-oss-120b", roles: ["writer", "reviewer"], family: "gpt-oss", extraBody: { reasoning_effort: "low" } },
+      { id: "@cf/meta/llama-3.3-70b-instruct-fp8-fast", roles: ["reviewer", "helper"], family: "llama" },
     ],
   },
 ];

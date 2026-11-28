@@ -348,3 +348,22 @@ Deno.test("router: per-call timeout shrinks to fit the remaining deadline", asyn
   });
   assert(timeout > 0 && timeout <= 20_000, String(timeout));
 });
+
+Deno.test("client: {ENV} placeholders in baseUrl are filled from env", async () => {
+  Deno.env.set("TEST_ACCOUNT_ID", "acct123");
+  let url = "";
+  await chatCompletion({ ...P1, baseUrl: "https://api.test/accounts/{TEST_ACCOUNT_ID}/ai/v1" }, "m", [], {}, (u) => {
+    url = String(u);
+    return Promise.resolve(okBody("x"));
+  });
+  assertEquals(url, "https://api.test/accounts/acct123/ai/v1/chat/completions");
+});
+Deno.test("client: missing placeholder env → auth error without a call", async () => {
+  let called = false;
+  const r = await chatCompletion({ ...P1, baseUrl: "https://api.test/{NOPE_ACCOUNT}/v1" }, "m", [], {}, () => {
+    called = true;
+    return Promise.resolve(okBody("x"));
+  });
+  assert(!r.ok && r.cls === "auth");
+  assertEquals(called, false);
+});

@@ -230,3 +230,9 @@ Deno.test("discovery: 'gemini' is not mistaken for a small 'mini' model", () => 
   assertEquals(classifyModel("gemini-flash-lite-latest"), ["helper"]);
   assertEquals(classifyModel("gpt-4o-mini"), ["helper"]);
 });
+Deno.test("discovery: providers with discovery=false are left alone", async () => {
+  const db = new FakeDb();
+  const r = await discoverModels(asDb(db), { providers: [{ ...GQ, discovery: false }], fetch: fakeFetch() });
+  assertEquals(r.groq.skipped, true);
+  assertEquals(db.rows("ai_model").length, 0);
+});

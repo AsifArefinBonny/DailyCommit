@@ -6,6 +6,7 @@ export const SECRET_ENV_NAMES = [
   "OPENROUTER_API_KEY",
   "GROQ_API_KEY",
   "GEMINI_API_KEY",
+  "CLOUDFLARE_API_TOKEN",
 ] as const;
 
 export function getOptionalEnv(name: string): string | undefined {
