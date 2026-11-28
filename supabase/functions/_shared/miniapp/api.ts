@@ -27,6 +27,9 @@ class HttpError extends Error {
 }
 
 const MAX_BODY = 8_000;
+const MINI_PER_MIN = 60;
+const ADMIN_MAX_AGE_SEC = 6 * 3600;
+export const LESSONS_PER_DAY_CAP = 20;
 
 export async function handleMiniApp(req: Request, deps: MiniAppDeps): Promise<Response> {
   const origin = req.headers.get("origin");
@@ -57,9 +60,14 @@ export async function handleMiniApp(req: Request, deps: MiniAppDeps): Promise<Re
   }
 
   try {
+    const minute = new Date().toISOString().slice(0, 16);
+    const { data: allowed } = await deps.db.rpc("rate_hit", { p_key: `mini:${who.userId}:${minute}`, p_max: MINI_PER_MIN });
+    if (allowed === false) return json(429, { error: "slow down" });
     const isOwner = String(who.userId) === (getOptionalEnv("OWNER_TELEGRAM_ID") ?? "");
     if (String(body.op ?? "").startsWith("admin_")) {
       if (!isOwner) return json(403, { error: "forbidden" });
+      const fresh = await verifyInitData(req.headers.get("x-telegram-init-data") ?? "", deps.botToken, undefined, ADMIN_MAX_AGE_SEC);
+      if (!fresh) return json(401, { error: "please reopen the app" });
       return json(200, await adminOp(deps.db, deps.bot, String(body.op), body));
     }
     const user = await currentUser(deps.db, who);
@@ -187,6 +195,9 @@ async function next(db: Db, u: AppUser) {
   if (p.kind === "preparing") return { preparing: true };
   let ulId = p.kind === "resume" ? p.userLessonId : null;
   if (!ulId) {
+    const day = new Date().toISOString().slice(0, 10);
+    const { data: ok } = await db.rpc("rate_hit", { p_key: `lessons:${u.id}:${day}`, p_max: LESSONS_PER_DAY_CAP });
+    if (ok === false) throw new HttpError(429, `You've done ${LESSONS_PER_DAY_CAP} lessons today — amazing! Come back tomorrow for more.`);
     const { data } = await db.from("user_lesson").insert({ user_id: u.id, lesson_id: p.lessonId, channel: "miniapp", current_idx: 0 })
       .select("*").single();
     ulId = (data as UL).id;
@@ -229,10 +240,13 @@ async function answer(db: Db, u: AppUser, ulId: string, idx: number, given: unkn
   }
   if (ul.current_idx !== idx) throw new HttpError(409, "answer the current step first");
   const value = normalizeGiven(s, given);
+  // Claim the step atomically: only the request that moves current_idx from idx to idx+1 may record an answer.
+  const { data: claimed } = await db.from("user_lesson").update({ current_idx: idx + 1 })
+    .eq("id", ul.id).eq("current_idx", idx).select("id");
+  if (!Array.isArray(claimed) || claimed.length === 0) throw new HttpError(409, "already answered");
   const ok = answersMatch(s.widget, s.answer, value);
   await db.from("step_attempt").insert({ user_id: u.id, step_id: s.id, user_lesson_id: ul.id, answer: value, is_correct: ok });
   if (s.concept_tag) await updateReview(db, u.id, s.concept_tag, s.id, ok);
-  await db.from("user_lesson").update({ current_idx: idx + 1 }).eq("id", ul.id);
   return { ...feedback(s, value, ok), given: value, next: idx + 1, done: idx + 1 >= all.length };
 }
 

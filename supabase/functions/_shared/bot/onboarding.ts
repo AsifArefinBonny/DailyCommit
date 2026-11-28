@@ -141,6 +141,7 @@ export async function finishOnboarding(ctx: Ctx, user: AppUser) {
   const t = await newToken(ctx.db, user.id, "lesson_start", {});
   await show(ctx,
     "🎉 <b>All set!</b>\nYour lesson will arrive every day at your chosen time. Finish one lesson a day to build your 🔥 streak — " +
-      "and take extra lessons whenever you like.\n\nShall we do your first one now? It takes about 3 minutes.",
+      "and take extra lessons whenever you like.\n\n<i>Your first name appears in the weekly league — use a nickname or hide it in the app's Settings.</i>\n\n" +
+      "Shall we do your first one now? It takes about 3 minutes.",
     { inline_keyboard: [[{ text: "▶ Start my first lesson", callback_data: cb(t) }]] });
 }

@@ -273,3 +273,19 @@ Deno.test("bot: finish card offers the Mini App", async () => {
   const app = (w.bot.last().kb?.inline_keyboard ?? []).flat().find((b) => b.text.includes("Open the app"));
   assert(app?.web_app?.url.includes("/DailyCommit/app/"));
 });
+
+Deno.test("security: /help includes the privacy note", async () => {
+  const w = world();
+  await onboard(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/help"));
+  assertStringIncludes(w.bot.last().text!, "Privacy");
+});
+Deno.test("security: custom topics are limited per Telegram account even after deleting data", async () => {
+  const w = world();
+  const counts = new Map<string, number>();
+  w.db.rpcHandlers.rate_hit = (a) => { const k = String(a.p_key); counts.set(k, (counts.get(k) ?? 0) + 1); return counts.get(k)! <= Number(a.p_max); };
+  await onboard(w);
+  for (const t of ["a1", "a2", "a3", "a4"]) await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, `/learn topic ${t}`));
+  assertEquals(w.db.rows("ai_job").filter((j) => j.kind === "custom_lesson").length, 3);
+  assert([...counts.keys()].some((k) => k.startsWith("custom:") && !k.includes("5001")), "keyed by a hash, not the raw id");
+});

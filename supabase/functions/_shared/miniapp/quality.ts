@@ -5,7 +5,7 @@ import type { StepRow } from "../bot/render.ts";
 
 const MIN_ANSWERS = 10;
 const MISS_RATE = 0.7;
-const BUG_REPORTS = 2;
+const BUG_REPORTS = 3;
 
 /**
  * An AI tester (one of the labelled rival personas) takes a random approved lesson blind and files
@@ -69,8 +69,14 @@ export async function runQualityCheck(db: Db) {
     const { data: steps } = await db.from("lesson_step").select("id, idx").eq("lesson_id", l.id);
     let reason: string | null = null;
     for (const s of (steps ?? []) as { id: string; idx: number }[]) {
-      const { data: att } = await db.from("step_attempt").select("is_correct").eq("step_id", s.id);
-      const a = (att ?? []) as { is_correct: boolean }[];
+      const { data: att } = await db.from("step_attempt").select("user_id, user_lesson_id, is_correct").eq("step_id", s.id);
+      const rows = (att ?? []) as { user_id: string; user_lesson_id: string | null; is_correct: boolean }[];
+      const ulIds = [...new Set(rows.map((r) => r.user_lesson_id).filter(Boolean))] as string[];
+      const { data: uls } = ulIds.length ? await db.from("user_lesson").select("id, is_redo").in("id", ulIds) : { data: [] };
+      const redo = new Set(((uls ?? []) as { id: string; is_redo: boolean }[]).filter((x) => x.is_redo).map((x) => x.id));
+      const firstByUser = new Map<string, boolean>(); // one first-try answer per distinct learner
+      for (const r of rows) if (!redo.has(r.user_lesson_id ?? "") && !firstByUser.has(r.user_id)) firstByUser.set(r.user_id, r.is_correct);
+      const a = [...firstByUser.values()].map((is_correct) => ({ is_correct }));
       if (a.length >= MIN_ANSWERS) {
         const miss = a.filter((x) => !x.is_correct).length / a.length;
         if (miss > MISS_RATE) {
@@ -80,9 +86,9 @@ export async function runQualityCheck(db: Db) {
       }
     }
     if (!reason) {
-      const { data: bugs } = await db.from("feedback").select("id").eq("lesson_id", l.id).eq("type", "bug").eq("source", "user");
-      const n = ((bugs ?? []) as unknown[]).length;
-      if (n >= BUG_REPORTS) reason = `${n} bug reports from learners`;
+      const { data: bugs } = await db.from("feedback").select("user_id").eq("lesson_id", l.id).eq("type", "bug").eq("source", "user");
+      const n = new Set(((bugs ?? []) as { user_id: string }[]).map((b) => b.user_id)).size;
+      if (n >= BUG_REPORTS) reason = `${n} learners reported bugs`;
     }
     if (!reason) continue;
     await db.from("lesson").update({ status: "hidden" }).eq("id", l.id);

@@ -3,6 +3,8 @@ import { answersMatch } from "../lesson/grade.ts";
 import { line, MILESTONES } from "./copy.ts";
 import { pickLesson } from "./serve.ts";
 import { MINIAPP_URL } from "./setup.ts";
+
+const LESSONS_PER_DAY_CAP = 20;
 import { body, choices, header, result, type StepRow } from "./render.ts";
 import { type Bot, esc, type Keyboard } from "./tg.ts";
 import { cb, consumeToken, newToken, type TokenRow } from "./tokens.ts";
@@ -59,6 +61,14 @@ export async function startLesson(ctx: Ctx, user: AppUser, opts: { lessonId?: st
     if (p.kind === "resume") ulId = p.userLessonId;
   }
   if (!ulId) {
+    if (!opts.redo) {
+      const day = new Date().toISOString().slice(0, 10);
+      const { data: ok } = await ctx.db.rpc("rate_hit", { p_key: `lessons:${user.id}:${day}`, p_max: LESSONS_PER_DAY_CAP });
+      if (ok === false) {
+        await show(ctx, `🌟 You've done ${LESSONS_PER_DAY_CAP} lessons today — amazing! Come back tomorrow for more.`);
+        return;
+      }
+    }
     const { data, error } = await ctx.db.from("user_lesson").insert({
       user_id: user.id, lesson_id: lessonId, channel: "chat", is_redo: !!opts.redo, current_idx: 0,
       message_id: ctx.messageId ?? null,

@@ -9,6 +9,12 @@ import { type AppUser, logEvent } from "./users.ts";
 const MAX_FEEDBACK = 2000;
 const FEEDBACK_PER_DAY = 5;
 const CUSTOM_PER_DAY = 3;
+const CUSTOM_GLOBAL_PER_DAY = 50;
+
+async function sha(s: string): Promise<string> {
+  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`dailycommit:${s}`));
+  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
+}
 
 export const HELP = [
   "<b>DailyCommit</b> — five focused minutes a day.",
@@ -20,6 +26,10 @@ export const HELP = [
   "/settings — topics, time, time zone, reminders",
   "/feedback — report a bug or suggest an idea",
   "/stop — pause daily lessons · /resume — turn them back on",
+  "",
+  "🔒 <b>Privacy:</b> no sign-up, email or phone. I store only your Telegram id, first name, settings and learning " +
+    "history. Your first name (or a nickname) can appear in the weekly league — hide it in the app's Settings. " +
+    "/settings → Delete my data removes everything.",
 ].join("\n");
 
 export async function progress(ctx: Ctx, user: AppUser) {
@@ -97,6 +107,15 @@ export async function onSettings(ctx: Ctx, user: AppUser, tok: TokenRow, arg?: s
 
 export async function onDeleteConfirm(ctx: Ctx, user: AppUser, arg?: string) {
   if (arg !== "yes") return ctx.bot.send(ctx.chatId, "Cancelled — nothing was deleted. 🙂");
+  // purge the custom topics this user asked for (their own words), then everything keyed to them
+  const { data: jobs } = await ctx.db.from("ai_job").select("id, topic_id").eq("requested_by", user.id).eq("kind", "custom_lesson");
+  const topicIds = [...new Set(((jobs ?? []) as { topic_id: string }[]).map((j) => j.topic_id).filter(Boolean))];
+  await ctx.db.from("ai_job").delete().eq("requested_by", user.id).eq("kind", "custom_lesson");
+  if (topicIds.length) {
+    await ctx.db.from("lesson").delete().in("topic_id", topicIds);
+    await ctx.db.from("topic").delete().in("id", topicIds).eq("source", "user");
+  }
+  await ctx.db.from("app_error").update({ context: null }).eq("user_id", user.id);
   await ctx.db.from("app_user").delete().eq("id", user.id);
   await ctx.bot.send(ctx.chatId, "Done. All your data is deleted. If you ever want to come back, just send /start. 👋");
 }
@@ -115,10 +134,15 @@ export async function resume(ctx: Ctx, user: AppUser) {
 // ---- custom topics ------------------------------------------------------------------------------
 export async function customLesson(ctx: Ctx, user: AppUser, text: string) {
   const topic = text.replace(/\s+/g, " ").trim().slice(0, 60);
-  const since = new Date(Date.now() - 86_400_000).toISOString();
-  const { data: recent } = await ctx.db.from("ai_job").select("id").eq("requested_by", user.id).gte("created_at", since);
-  if (((recent ?? []) as unknown[]).length >= CUSTOM_PER_DAY) {
+  const day = new Date().toISOString().slice(0, 10);
+  // keyed by a hash of the Telegram id so the limit survives "delete my data" without storing the id itself
+  const { data: mine } = await ctx.db.rpc("rate_hit", { p_key: `custom:${await sha(String(user.telegram_user_id))}:${day}`, p_max: CUSTOM_PER_DAY });
+  if (mine === false) {
     return ctx.bot.send(ctx.chatId, `You've requested ${CUSTOM_PER_DAY} custom topics today — that's the daily limit so the free AI quota lasts for everyone. Try again tomorrow! 🙏`);
+  }
+  const { data: all } = await ctx.db.rpc("rate_hit", { p_key: `custom-global:${day}`, p_max: CUSTOM_GLOBAL_PER_DAY });
+  if (all === false) {
+    return ctx.bot.send(ctx.chatId, "Lots of custom requests today — please try again tomorrow. Meanwhile /learn has fresh lessons for you. 🙏");
   }
   const slug = `user-${crypto.randomUUID().slice(0, 8)}`;
   const { data: t } = await ctx.db.from("topic").insert({

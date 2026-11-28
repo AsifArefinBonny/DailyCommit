@@ -163,6 +163,7 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
         await db.from("ai_call_log").delete().lt("at", iso(90 * DAY));
         await db.from("event").delete().lt("at", iso(90 * DAY));
         await db.from("alert_log").delete().lt("sent_at", iso(7 * DAY));
+        await db.from("rate_counter").delete().lt("created_at", iso(2 * DAY));
         await db.from("job_run").delete().lt("started_at", iso(30 * DAY));
         await db.from("ai_job").update({ locked_until: null }).lt("locked_until", iso(10 * 60_000));
         await db.from("job_run")

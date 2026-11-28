@@ -37,7 +37,7 @@ Deno.test("ai-tester: no feedback when the AI has nothing to say; no budget → 
 
 Deno.test("quality: a question most learners miss hides the lesson and opens an issue", async () => {
   const db = lessons();
-  for (let i = 0; i < 12; i++) db.rows("step_attempt").push({ id: `a${i}`, step_id: "s2", user_id: `u${i}`, is_correct: i < 2 });
+  for (let i = 0; i < 12; i++) db.rows("step_attempt").push({ id: `a${i}`, step_id: "s2", user_id: `u${i}`, user_lesson_id: null, is_correct: i < 2 });
   const r = await runQualityCheck(asDb(db));
   assertEquals(r.hidden, 1);
   assertEquals(db.rows("lesson")[0].status, "hidden");
@@ -48,10 +48,12 @@ Deno.test("quality: fewer than 10 answers is not enough evidence", async () => {
   for (let i = 0; i < 5; i++) db.rows("step_attempt").push({ id: `a${i}`, step_id: "s2", user_id: `u${i}`, is_correct: false });
   assertEquals((await runQualityCheck(asDb(db))).hidden, 0);
 });
-Deno.test("quality: two real bug reports on a lesson hide it; AI-tester reports alone don't", async () => {
+Deno.test("quality: bug reports from 3 different learners hide it; AI-tester reports alone don't", async () => {
   const db = lessons();
   db.rows("feedback").push({ id: "b1", type: "bug", source: "ai_tester", lesson_id: "L1", status: "new" }, { id: "b2", type: "bug", source: "ai_tester", lesson_id: "L1", status: "new" });
   assertEquals((await runQualityCheck(asDb(db))).hidden, 0);
   db.rows("feedback").push({ id: "b3", type: "bug", source: "user", lesson_id: "L1", status: "new", user_id: "u1" }, { id: "b4", type: "bug", source: "user", lesson_id: "L1", status: "new", user_id: "u2" });
+  assertEquals((await runQualityCheck(asDb(db))).hidden, 0, "two people are not enough");
+  db.rows("feedback").push({ id: "b5", type: "bug", source: "user", lesson_id: "L1", status: "new", user_id: "u3" });
   assertEquals((await runQualityCheck(asDb(db))).hidden, 1);
 });

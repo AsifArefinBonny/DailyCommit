@@ -54,7 +54,7 @@ export async function runDispatch(db: Db, bot: Bot, opts: SendOpts = {}) {
     const news = await newsFor(db, d.user_id).catch(() => null);
     const newsBlock = news ? `\n\n${newsHtml(news)}` : "";
     const r = await sendOrPause(db, bot, d.user_id, d.chat_id,
-      `${esc(line("greeting", { name: user.display_name ?? "there" }))}${extra}${newsBlock}`,
+      `${line("greeting", { name: esc(user.display_name ?? "there") })}${extra}${newsBlock}`,
       { inline_keyboard: [[{ text: "▶ Start today's lesson", callback_data: cb(t) }]] });
     out[r === "sent" ? "sent" : r === "blocked" ? "blocked" : "errors"]++;
     await pause();

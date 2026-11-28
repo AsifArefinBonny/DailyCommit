@@ -27,7 +27,7 @@ export async function withJobRun(
   let result: JobResult;
   try {
     const r = await fn();
-    result = { status: r.status, detail: r.detail };
+    result = { status: r.status, detail: r.detail ? JSON.parse(redactSecrets(JSON.stringify(r.detail))) : undefined };
   } catch (e) {
     const message = redactSecrets(e instanceof Error ? e.message : String(e));
     result = { status: "error", detail: { error: message } };

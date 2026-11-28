@@ -266,3 +266,11 @@ Deno.test("scheduler: bot-setup registers the webhook with the secret and sets c
   const detail = JSON.stringify(await res.json());
   assert(!detail.includes("FAKE_TEST_BOT_TOKEN"), "token never in the response");
 });
+
+Deno.test("scheduler: cleanup removes rate counters older than 2 days", async () => {
+  const db = new FakeDb({ rate_counter: [
+    { key: "old", created_at: "2020-01-01T00:00:00.000Z" }, { key: "new", created_at: new Date().toISOString() },
+  ] });
+  await handleScheduler(post({ job: "cleanup" }, "cron-secret-value-1"), { db: asDb(db) });
+  assertEquals(db.rows("rate_counter").map((r) => r.key), ["new"]);
+});

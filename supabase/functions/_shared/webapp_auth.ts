@@ -21,7 +21,9 @@ export interface WebAppUser {
 }
 
 /** Returns the signed user, or null if the data is missing, forged, from another bot, or older than 24h. */
-export async function verifyInitData(raw: string, botToken: string, nowSec = Math.floor(Date.now() / 1000)): Promise<WebAppUser | null> {
+export async function verifyInitData(
+  raw: string, botToken: string, nowSec = Math.floor(Date.now() / 1000), maxAgeSec = MAX_AGE_SEC,
+): Promise<WebAppUser | null> {
   let params: URLSearchParams;
   try {
     params = new URLSearchParams(raw);
@@ -38,7 +40,7 @@ export async function verifyInitData(raw: string, botToken: string, nowSec = Mat
   if (!timingSafeEqual(expected, hash)) return null;
 
   const authDate = Number(params.get("auth_date"));
-  if (!Number.isFinite(authDate) || nowSec - authDate > MAX_AGE_SEC || authDate - nowSec > 300) return null;
+  if (!Number.isFinite(authDate) || nowSec - authDate > maxAgeSec || authDate - nowSec > 300) return null;
   try {
     const u = JSON.parse(params.get("user") ?? "");
     if (typeof u?.id !== "number") return null;
