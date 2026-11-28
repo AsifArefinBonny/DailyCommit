@@ -1,0 +1,252 @@
+import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
+import { createLimiter, handleUpdate as realHandle, type Deps, type Update } from "../_shared/bot/router.ts";
+
+// fresh limiter per call site so test volume never trips the rate limit
+const handleUpdate = (d: Deps, u: Update) => realHandle({ limiter: { hit: () => false }, ...d }, u);
+import { parseCb } from "../_shared/bot/tokens.ts";
+import { asDb, FakeDb } from "./fakes.ts";
+import { FakeBot } from "./fake_bot.ts";
+
+Deno.env.set("OWNER_TELEGRAM_ID", "6676414504");
+
+const ME = { id: 5001, first_name: "Asif", language_code: "en" };
+const OTHER = { id: 5002, first_name: "Eve" };
+
+function world() {
+  const db = new FakeDb({
+    topic: [
+      { id: "t-api", slug: "api-testing", name: "API Testing", field: "qa", status: "active", weight: 1, concepts: [] },
+      { id: "t-py", slug: "python-basics", name: "Python Fundamentals", field: "python", status: "active", weight: 1, concepts: [] },
+    ],
+    lesson: [
+      { id: "L1", topic_id: "t-api", title: "Idempotency", level: "intermediate", status: "approved", estimated_seconds: 180, created_at: "2026-11-28T01:00:00Z" },
+      { id: "L2", topic_id: "t-api", title: "Status codes", level: "intermediate", status: "approved", estimated_seconds: 120, created_at: "2026-11-28T02:00:00Z" },
+    ],
+    lesson_step: [
+      { id: "s1", lesson_id: "L1", idx: 0, widget: "read", content: { text: "POST is not idempotent." }, answer: null, why: null },
+      { id: "s2", lesson_id: "L1", idx: 1, widget: "mcq", content: { prompt: "Retrying POST can…", options: ["Duplicate an order", "Do nothing"] }, answer: 0, why: "POST repeats side effects.", option_whys: ["", "A retried POST runs again."], concept_tag: "api-testing:idempotency" },
+      { id: "s3", lesson_id: "L1", idx: 2, widget: "true_false", content: { prompt: "PUT twice = PUT once." }, answer: true, why: "PUT replaces the resource.", option_whys: null, concept_tag: "api-testing:put" },
+      { id: "s4", lesson_id: "L2", idx: 0, widget: "read", content: { text: "4xx means client error." }, answer: null, why: null },
+      { id: "s5", lesson_id: "L2", idx: 1, widget: "spot_bug", content: { prompt: "Tap the buggy line", code: "a = 1\nif a = 1:\n  print(a)", language: "python" }, answer: 2, why: "Use == to compare.", option_whys: { "1": "Assignment here is fine." }, concept_tag: "python:compare" },
+      { id: "s6", lesson_id: "L2", idx: 2, widget: "order_steps", content: { prompt: "Order the lifecycle", items: ["Request", "Process", "Respond"] }, answer: ["Request", "Process", "Respond"], why: "Request comes first.", option_whys: null, concept_tag: "api-testing:lifecycle" },
+    ],
+  });
+  db.rpcHandlers.complete_user_lesson = (a) => {
+    const ul = db.rows("user_lesson").find((r) => r.id === a.p_user_lesson)!;
+    ul.completed_at = new Date().toISOString();
+    ul.correct = a.p_correct;
+    ul.total = a.p_total;
+    const u = db.rows("app_user").find((r) => r.id === ul.user_id)!;
+    u.current_streak = (Number(u.current_streak) || 0) + 1;
+    return [{ xp: Number(a.p_correct) * 10, streak: u.current_streak, longest: u.current_streak, first_today: true, freezes_used: 0 }];
+  };
+  return { db, bot: new FakeBot() };
+}
+
+let uid = 1;
+const msg = (from: { id: number; first_name?: string; language_code?: string }, text: string, chatType = "private"): Update =>
+  ({ update_id: uid++, message: { message_id: uid, from, chat: { id: from.id, type: chatType }, text } });
+const tap = (from: { id: number; first_name?: string; language_code?: string }, data: string, messageId = 100): Update =>
+  ({ update_id: uid++, callback_query: { id: `cb${uid}`, from, data, message: { message_id: messageId, chat: { id: from.id, type: "private" } } } });
+
+async function onboard(w: ReturnType<typeof world>, who: { id: number; first_name?: string } = ME) {
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(who, "/start"));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(who, w.bot.button("Skip")));
+}
+
+// ---- onboarding & privacy ------------------------------------------------------------
+Deno.test("bot: /start creates a user with only minimal data and shows onboarding", async () => {
+  const w = world();
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/start"));
+  const u = w.db.rows("app_user")[0];
+  assertEquals(u.telegram_user_id, 5001);
+  assertEquals(u.display_name, "Asif");
+  assertFalse("username" in u);
+  assertStringIncludes(w.bot.last().text!.toLowerCase(), "welcome");
+  assert(w.bot.buttons().some((b) => b.text.includes("Testing & QA")));
+});
+Deno.test("bot: skipping onboarding applies defaults and offers the first lesson", async () => {
+  const w = world();
+  await onboard(w);
+  const u = w.db.rows("app_user")[0];
+  assert(u.onboarded_at);
+  assert(w.db.rows("user_topic").length > 0, "default topics assigned");
+  assert(w.bot.buttons().some((b) => b.text.includes("Start")));
+});
+Deno.test("bot: picking fields saves exactly those topics", async () => {
+  const w = world();
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/start"));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Python")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Done")));
+  // time, then prefs — take defaults
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("09:00")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Asia/Dhaka")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("1 a day")));
+  const topics = w.db.rows("user_topic").map((r) => r.topic_id);
+  assertEquals(topics, ["t-py"]);
+  const u = w.db.rows("app_user")[0];
+  assertEquals(u.timezone, "Asia/Dhaka");
+  assertEquals(u.delivery_time, "09:00");
+});
+Deno.test("bot: group chats are ignored", async () => {
+  const w = world();
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/start", "group"));
+  assertEquals(w.bot.log.length, 0);
+  assertEquals(w.db.rows("app_user").length, 0);
+});
+
+// ---- lessons ------------------------------------------------------------------------------
+async function startLesson(w: ReturnType<typeof world>) {
+  await onboard(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Start")));
+}
+Deno.test("bot: a lesson starts with the read step and a Continue button", async () => {
+  const w = world();
+  await startLesson(w);
+  assertStringIncludes(w.bot.last().text!, "POST is not idempotent");
+  assert(w.bot.buttons().some((b) => b.text.includes("Continue")));
+});
+Deno.test("bot: wrong answer shows why that option is wrong, the right answer and the why", async () => {
+  const w = world();
+  await startLesson(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Continue")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Do nothing")));
+  const t = w.bot.last().text!;
+  assertStringIncludes(t, "A retried POST runs again.");
+  assertStringIncludes(t, "Duplicate an order");
+  assertStringIncludes(t, "POST repeats side effects.");
+  assertEquals(w.db.rows("step_attempt")[0].is_correct, false);
+});
+Deno.test("bot: a double tap is graded once", async () => {
+  const w = world();
+  await startLesson(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Continue")));
+  const data = w.bot.button("Duplicate");
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, data));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, data));
+  assertEquals(w.db.rows("step_attempt").length, 1);
+});
+Deno.test("bot: another user's button does nothing and leaks nothing", async () => {
+  const w = world();
+  await startLesson(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Continue")));
+  const mine = w.bot.button("Duplicate");
+  const before = w.bot.log.length;
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(OTHER, mine));
+  assertEquals(w.db.rows("step_attempt").length, 0);
+  const after = w.bot.log.slice(before);
+  assert(after.every((l) => l.kind === "answer"), "only a toast, no message content");
+  assert(!after.some((l) => (l.text ?? "").includes("Idempotency")));
+});
+Deno.test("bot: finishing a lesson shows score, XP, streak and feedback button; lesson not repeated", async () => {
+  const w = world();
+  await startLesson(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Continue")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Duplicate")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Next")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("True")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Finish")));
+  const t = w.bot.last().text!;
+  assertStringIncludes(t, "2/2");
+  assertStringIncludes(t, "XP");
+  assertStringIncludes(t, "🔥");
+  assert(w.bot.buttons().some((b) => b.text.includes("Feedback")));
+  // next lesson must be L2, never L1 again
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Next lesson")));
+  assertStringIncludes(w.bot.last().text!, "4xx means client error");
+});
+Deno.test("bot: spot_bug offers line buttons and grades the line", async () => {
+  const w = world();
+  w.db.rows("user_topic"); // ensure table
+  await onboard(w);
+  w.db.rows("user_lesson").push({ id: "done1", user_id: w.db.rows("app_user")[0].id, lesson_id: "L1", completed_at: "2026-11-28T00:00:00Z" });
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Start")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Continue")));
+  assert(w.bot.buttons().some((b) => b.text === "Line 2"));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Line 2")));
+  assertStringIncludes(w.bot.last().text!, "✅");
+});
+Deno.test("bot: order_steps collects taps in sequence then grades", async () => {
+  const w = world();
+  await onboard(w);
+  w.db.rows("user_lesson").push({ id: "done1", user_id: w.db.rows("app_user")[0].id, lesson_id: "L1", completed_at: "2026-11-28T00:00:00Z" });
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Start")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Continue")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Line 2")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Next")));
+  for (const item of ["Request", "Process", "Respond"]) {
+    await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button(item)));
+  }
+  assertStringIncludes(w.bot.last().text!, "✅");
+  assertEquals(w.db.rows("step_attempt").filter((a) => a.step_id === "s6").length, 1);
+});
+Deno.test("bot: no unseen lesson → honest 'preparing' message and a priority job", async () => {
+  const w = world();
+  await onboard(w);
+  const userId = w.db.rows("app_user")[0].id;
+  for (const l of ["L1", "L2"]) w.db.rows("user_lesson").push({ id: `d${l}`, user_id: userId, lesson_id: l, completed_at: "2026-11-28T00:00:00Z" });
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Start")));
+  assertStringIncludes(w.bot.last().text!, "preparing");
+  assert(w.db.rows("ai_job").length >= 1);
+});
+
+// ---- commands -------------------------------------------------------------------------------
+Deno.test("bot: /feedback stores the message and notifies the owner", async () => {
+  const w = world();
+  await onboard(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/feedback"));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Bug")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "The Next button froze once"));
+  const f = w.db.rows("feedback")[0];
+  assertEquals(f.type, "bug");
+  assertEquals(f.message, "The Next button froze once");
+  assert(w.bot.log.some((l) => l.kind === "send" && l.chatId === 6676414504 && (l.text ?? "").includes("froze")));
+  assertStringIncludes(w.bot.last().text!, "Thank");
+});
+Deno.test("bot: /learn <topic> queues a reviewed custom lesson", async () => {
+  const w = world();
+  await onboard(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/learn Kafka consumer groups"));
+  const job = w.db.rows("ai_job").find((j) => j.kind === "custom_lesson")!;
+  assertEquals(job.custom_topic_text, "Kafka consumer groups");
+  assert(Number(job.priority) > 0);
+  assert(w.bot.log.some((l) => (l.text ?? "").includes("preparing")));
+});
+Deno.test("bot: /stop pauses with a kind goodbye; /resume un-pauses", async () => {
+  const w = world();
+  await onboard(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/stop"));
+  assertEquals(w.db.rows("app_user")[0].paused, true);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/resume"));
+  assertEquals(w.db.rows("app_user")[0].paused, false);
+});
+Deno.test("bot: /progress shows streak and totals", async () => {
+  const w = world();
+  await onboard(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/progress"));
+  assertStringIncludes(w.bot.last().text!, "Streak");
+});
+Deno.test("bot: very long text is cut, not crashed", async () => {
+  const w = world();
+  await onboard(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/feedback"));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Idea")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "x".repeat(5000)));
+  assertEquals(String(w.db.rows("feedback")[0].message).length, 2000);
+});
+Deno.test("bot: HTML in user names is escaped", async () => {
+  const w = world();
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg({ id: 7001, first_name: "<b>x</b>" }, "/start"));
+  assertFalse(w.bot.last().text!.includes("<b>x</b>"));
+});
+Deno.test("tokens: callback data parser rejects junk", () => {
+  assertEquals(parseCb("nope"), null);
+  assertEquals(parseCb("t:abc123defg:2")?.arg, "2");
+});
+
+Deno.test("router: a user sending more than 30 updates a minute is throttled", async () => {
+  const w = world();
+  const limiter = createLimiter(30);
+  for (let i = 0; i < 31; i++) await realHandle({ db: asDb(w.db), bot: w.bot, limiter }, msg(ME, "/help"));
+  assertEquals(w.bot.log.filter((l) => l.kind === "send").length, 30);
+});
