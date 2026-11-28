@@ -41,6 +41,9 @@ export function classifyHttpError(status: number, body: string): ClassifiedError
   const msg = messageOf(body);
   const reason = `HTTP ${status}${msg ? `: ${msg}` : ""}`;
   const retryAfterSec = retryAfterOf(body);
+  if (status === 403 && /upgrade|paid plan|workers paid|not available on your plan/i.test(body)) {
+    return { cls: "model_unavailable", reason };
+  }
   if (status === 401 || status === 403) return { cls: "auth", reason };
   if (status === 402) return { cls: "quota_exhausted", reason };
   if (status === 429) {

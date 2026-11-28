@@ -24,6 +24,12 @@ Everything runs on free tiers. See SPEC.md §3 for the complete feature list.
 `SUPABASE_URL` (auto-injected), `DB_SECRET_KEY` (Supabase reserves the SUPABASE_ prefix), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET`,
 `OWNER_TELEGRAM_ID`, `CRON_SECRET`, `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `GEMINI_API_KEY`.
 
+## Free-tier guardrails (never incur charges)
+- Gemini key must come from a Google Cloud project with **billing disabled** (AI Studio shows "Free tier").
+- Groq and Cloudflare accounts stay on their free plans with **no payment method**.
+- OpenRouter: no payment method, key credit cap $1, only `:free` models (discovery enforces price 0).
+- The router stays under 90% of each daily limit and 80% of each per-minute limit, and backs off on 429s.
+
 ## Dev commands
 - Deno lives in `~/.deno/bin` (official release; Homebrew can't build on macOS 13).
 - `cd supabase/functions && deno task test` / `deno task check`

@@ -199,3 +199,24 @@ Deno.test("scheduler: ai-jobs passes a deadline under 60s to each step", async (
   });
   assert(deadline > t0 && deadline - t0 <= 60_000, String(deadline - t0));
 });
+
+Deno.test("scheduler: after a step, other jobs are claimed (already-seen ids are excluded)", async () => {
+  const db = new FakeDb();
+  const queue = ["a", "b", "c"];
+  db.rpcHandlers.ai_job_claim = (args) => {
+    const ex = (args.p_exclude as string[] | undefined) ?? [];
+    const id = queue.find((q) => !ex.includes(q));
+    return id ? [{ id, state: "write" }] : [];
+  };
+  const done: string[] = [];
+  await handleScheduler(post({ job: "ai-jobs" }, "cron-secret-value-1"), {
+    db: asDb(db), advance: (_d, j) => (done.push(j.id), Promise.resolve({ state: "review" as const, note: "x" })),
+  });
+  assertEquals(done, ["a", "b", "c"]);
+});
+
+Deno.test("scheduler: cleanup marks job runs stuck in 'running' as error", async () => {
+  const db = new FakeDb({ job_run: [{ id: "r1", job: "ai-jobs", status: "running", started_at: new Date(Date.now() - 20 * 60_000).toISOString() }] });
+  await handleScheduler(post({ job: "cleanup" }, "cron-secret-value-1"), { db: asDb(db) });
+  assertEquals(db.rows("job_run").find((r) => r.id === "r1")!.status, "error");
+});

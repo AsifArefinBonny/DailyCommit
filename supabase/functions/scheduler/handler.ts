@@ -61,7 +61,7 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
         const seen = new Set<string>();
         const deadline = start + RUN_BUDGET_MS;
         while (notes.length < MAX_JOBS_PER_RUN && deadline - now() >= MIN_STEP_MS) {
-          const { data, error } = await db.rpc("ai_job_claim", { p_lock_seconds: 120 });
+          const { data, error } = await db.rpc("ai_job_claim", { p_lock_seconds: 120, p_exclude: [...seen] });
           if (error) throw new Error(`ai_job_claim failed: ${error.message}`);
           const claimed = (data ?? []) as AiJob[];
           if (claimed.length === 0) break;
@@ -95,6 +95,9 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
         await db.from("alert_log").delete().lt("sent_at", iso(7 * DAY));
         await db.from("job_run").delete().lt("started_at", iso(30 * DAY));
         await db.from("ai_job").update({ locked_until: null }).lt("locked_until", iso(10 * 60_000));
+        await db.from("job_run")
+          .update({ status: "error", finished_at: iso(0), detail: { error: "run did not finish (killed or timed out)" } })
+          .eq("status", "running").lt("started_at", iso(10 * 60_000));
         return { status: "ok" };
       }
     }

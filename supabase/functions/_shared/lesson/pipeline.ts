@@ -40,6 +40,9 @@ export interface PipelineDeps {
 }
 
 const MAX_INVALID = 2;
+/** A job that couldn't run (no budget / providers down) waits this long before being claimed again. */
+const BACKOFF_MS = 5 * 60_000;
+const MAX_CRASHES = 2;
 const MIN_CLARITY = 3;
 const ACTIVE: JobState[] = ["write", "review", "revise", "rereview"];
 
@@ -50,26 +53,46 @@ export async function advanceJob(
   deps: PipelineDeps = {},
 ): Promise<{ state: JobState; note: string }> {
   if (!ACTIVE.includes(job.state)) return { state: job.state, note: "terminal" };
+  try {
+    return await step(db, job, deps);
+  } catch (e) {
+    // Never leave a job locked in a crash loop that re-spends AI calls.
+    const attempts = job.attempts + 1;
+    const msg = `crash: ${e instanceof Error ? e.message : String(e)}`.slice(0, 400);
+    const patch = attempts >= MAX_CRASHES
+      ? { attempts, last_error: msg, state: "failed" as JobState, locked_until: null }
+      : { attempts, last_error: msg, locked_until: new Date(Date.now() + BACKOFF_MS).toISOString() };
+    await db.from("ai_job").update({ ...patch, updated_at: new Date().toISOString() }).eq("id", job.id);
+    Object.assign(job, patch);
+    log("error", "ai_job step crashed", { job: job.id, error: msg });
+    return { state: job.state, note: "error" };
+  }
+}
+
+async function step(db: Db, job: AiJob, deps: PipelineDeps): Promise<{ state: JobState; note: string }> {
   const rawAi = deps.callAI ?? ((d, r) => callAI(d, r));
   const ai = (d: Db, r: AiRequest) => rawAi(d, deps.deadline === undefined ? r : { ...r, deadline: deps.deadline });
   const custom = job.kind === "custom_lesson";
   const bucket = custom ? "on_demand" : "bank";
   const p = (stage: "write" | "review" | "revise") => `${custom ? "custom" : "bank"}_${stage}` as AiPurpose;
 
-  const { data: topic } = await db.from("topic").select("*").eq("id", job.topic_id).single();
+  const { data: topic } = await db.from("topic").select("*").eq("id", job.topic_id).maybeSingle();
+  if (!topic) throw new Error(`topic ${job.topic_id} not found`);
   const t = topic as TopicRow;
 
-  const save = async (patch: Partial<AiJob>, note: string) => {
-    const merged = { ...patch, locked_until: null, updated_at: new Date().toISOString() };
-    await db.from("ai_job").update(merged).eq("id", job.id);
+  const save = async (patch: Partial<AiJob>, note: string, backoff = false) => {
+    const lockedUntil = backoff ? new Date(Date.now() + BACKOFF_MS).toISOString() : null;
+    const merged = { ...patch, locked_until: lockedUntil, updated_at: new Date().toISOString() };
+    const { error } = await db.from("ai_job").update(merged).eq("id", job.id);
+    if (error) throw new Error(`ai_job update failed: ${error.message}`);
     Object.assign(job, merged);
     log("info", "ai_job step", { job: job.id, state: job.state, note });
     return { state: job.state, note };
   };
   const aiFailed = (r: Extract<AiResult, { ok: false }>) =>
     r.reason === "no_budget"
-      ? save({}, "no_budget")
-      : save({ last_error: `all_failed: ${r.attempts.map((a) => `${a.provider}/${a.cls}`).join(", ")}` }, "all_failed");
+      ? save({}, "no_budget", true)
+      : save({ last_error: `all_failed: ${r.attempts.map((a) => `${a.provider}/${a.cls}`).join(", ")}` }, "all_failed", true);
   const invalid = (why: string, failState: JobState = "failed") => {
     const attempts = job.attempts + 1;
     return attempts >= MAX_INVALID

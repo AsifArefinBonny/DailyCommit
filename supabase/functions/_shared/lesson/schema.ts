@@ -100,7 +100,7 @@ export type LessonDraft = z.infer<typeof LessonDraftSchema>;
 export const ReviewResultSchema = z.object({
   answers: z.array(z.union([z.number(), z.boolean(), z.string(), z.array(z.string())])),
   factual_errors: z.array(z.string()),
-  clarity: z.number().int().min(1).max(5),
+  clarity: z.coerce.number().min(1).max(5).transform((n) => Math.round(n)),
   too_long: z.boolean(),
   notes: z.string(),
 });

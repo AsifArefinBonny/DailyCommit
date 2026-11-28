@@ -1,6 +1,7 @@
 import type { Db } from "../db.ts";
 
 const OPEN_STATES = ["write", "review", "revise", "rereview"];
+const MAX_RECENT_FAILURES = 3;
 type Level = "beginner" | "intermediate" | "advanced";
 
 export interface PlanOpts {
@@ -32,6 +33,14 @@ export async function planBankJobs(
   const { data: openJobs } = await db.from("ai_job").select("topic_id, level").in("state", OPEN_STATES);
   const open = (openJobs ?? []) as JobRow[];
   if (open.length >= maxOpen) return { created: [] };
+
+  // Stop feeding (topic, level) pairs that keep failing — they only burn free quota.
+  const dayAgo = new Date(Date.now() - 86_400_000).toISOString();
+  const { data: badJobs } = await db.from("ai_job").select("topic_id, level, updated_at")
+    .in("state", ["failed", "rejected"]).gte("updated_at", dayAgo);
+  const failCount = new Map<string, number>();
+  for (const j of (badJobs ?? []) as JobRow[]) failCount.set(`${j.topic_id}|${j.level}`, (failCount.get(`${j.topic_id}|${j.level}`) ?? 0) + 1);
+  const struggling = (topicId: string, level: Level) => (failCount.get(`${topicId}|${level}`) ?? 0) >= MAX_RECENT_FAILURES;
 
   const [{ data: topics }, { data: users }, { data: follows }, { data: lessons }, { data: done }] = await Promise.all([
     db.from("topic").select("id, weight").eq("status", "active"),
@@ -68,7 +77,7 @@ export async function planBankJobs(
       }).length;
       const queued = open.filter((j) => j.topic_id === t.id && j.level === level).length;
       const deficit = levelTarget - stock - queued;
-      if (deficit > 0) candidates.push({ topicId: t.id, level, score: (deficit / levelTarget) * demand });
+      if (deficit > 0 && !struggling(t.id, level)) candidates.push({ topicId: t.id, level, score: (deficit / levelTarget) * demand });
     }
   }
 

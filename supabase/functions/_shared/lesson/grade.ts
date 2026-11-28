@@ -27,6 +27,7 @@ export function answersMatch(widget: Widget, key: unknown, given: unknown): bool
     case "read":
       return false;
     default: {
+      if (typeof given !== "number" && normalizeAnswer(given) === "") return false;
       const n = typeof given === "number" ? given : Number(normalizeAnswer(given));
       return Number.isInteger(n) && n === key;
     }

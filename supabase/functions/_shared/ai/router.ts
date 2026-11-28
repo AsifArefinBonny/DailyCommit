@@ -42,6 +42,9 @@ export interface RouterDeps {
 const MAX_ATTEMPTS = 4;
 const DEFAULT_CALL_TIMEOUT_MS = 35_000;
 const MIN_CALL_MS = 5_000;
+/** Stay below this fraction of a provider's per-minute limit. */
+const PACE_FRACTION = 0.8;
+const RATE_LIMIT_BACKOFF_MS = 3 * 60_000;
 const MAX_INLINE_WAIT_SEC = 10;
 const DISABLE_AFTER_FAILURES = 3;
 
@@ -89,6 +92,25 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
   );
   const nowIso = now().toISOString();
   const secrets = providerSecrets(providers);
+  for (const st of states.values()) {
+    // a pause that has ended starts a fresh failure count
+    if (st.disabled_until && st.disabled_until <= nowIso) {
+      st.consecutive_failures = 0;
+      st.disabled_until = null;
+    }
+  }
+
+  // Pacing: recent calls per provider (last 10 min) — skip near-limit providers, prefer least-used.
+  const tenMinAgo = new Date(now().getTime() - 10 * 60_000).toISOString();
+  const oneMinAgo = new Date(now().getTime() - 60_000).toISOString();
+  const { data: recentRows } = await db.from("ai_call_log").select("provider, at").gte("at", tenMinAgo);
+  const recent10 = new Map<string, number>();
+  const recent1 = new Map<string, number>();
+  for (const r of (recentRows ?? []) as { provider: string; at: string }[]) {
+    recent10.set(r.provider, (recent10.get(r.provider) ?? 0) + 1);
+    if (r.at >= oneMinAgo) recent1.set(r.provider, (recent1.get(r.provider) ?? 0) + 1);
+  }
+  const nearMinuteLimit = (p: ProviderDef) => (recent1.get(p.id) ?? 0) >= Math.floor(p.perMinuteLimit * PACE_FRACTION);
 
   const { data: modelRows } = await db.from("ai_model").select("*");
   const models = new Map<string, ModelRow>(
@@ -105,6 +127,7 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
     if (req.excludeProviders?.includes(p.id)) continue;
     const st = states.get(p.id);
     if (st?.disabled_until && st.disabled_until > nowIso) continue;
+    if (nearMinuteLimit(p)) continue;
     const configIds = new Set(p.models.map((m) => m.id));
     for (const m of p.models) {
       if (m.roles.includes(req.role) && modelOk(p.id, m.id)) candidates.push({ p, m, discovered: false });
@@ -119,7 +142,8 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
     (c.discovered ? 4 : 0) +
     (req.preferDifferentFamilyFrom && c.m.family !== req.preferDifferentFamilyFrom ? 0 : 2) +
     (req.preferProvider && c.p.id === req.preferProvider ? 0 : 1);
-  candidates.sort((a, b) => score(a) - score(b)); // stable: config order breaks ties
+  // stable sort: score, then least recently used provider, then config order
+  candidates.sort((a, b) => score(a) - score(b) || (recent10.get(a.p.id) ?? 0) - (recent10.get(b.p.id) ?? 0));
 
   const attempts: { provider: string; model: string; cls: ErrorClass }[] = [];
   const noBudget = new Set<string>();
@@ -138,7 +162,8 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
 
   for (const c of candidates) {
     if (attempts.length >= MAX_ATTEMPTS) break;
-    if (callOpts(c) === null) {
+    const opts = callOpts(c);
+    if (opts === null) {
       outOfTime = true;
       break;
     }
@@ -152,13 +177,17 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
     }
     reservedAny = true;
 
-    let r = await complete(c.p, c.m.id, req.messages, callOpts(c)!);
+    const shortened = (opts.timeoutMs ?? DEFAULT_CALL_TIMEOUT_MS) < DEFAULT_CALL_TIMEOUT_MS;
+    let r = await complete(c.p, c.m.id, req.messages, opts);
     await logCall(db, req, c, r, secrets);
     if (!r.ok && r.cls === "rate_limited" && (r.retryAfterSec ?? 99) <= MAX_INLINE_WAIT_SEC && callOpts(c)) {
       await sleep((r.retryAfterSec ?? 1) * 1000);
       const o = callOpts(c);
-      if (o) r = await complete(c.p, c.m.id, req.messages, o);
-      await logCall(db, req, c, r, secrets);
+      const { data: again } = await db.rpc("ai_budget_reserve", { p_provider: c.p.id, p_bucket: req.bucket });
+      if (o && again === true) {
+        r = await complete(c.p, c.m.id, req.messages, o);
+        await logCall(db, req, c, r, secrets);
+      }
     }
 
     if (r.ok) {
@@ -170,7 +199,8 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
     }
 
     attempts.push({ provider: c.p.id, model: c.m.id, cls: r.cls });
-    if (r.cls === "model_unavailable" && r.httpStatus === 404) {
+    if (r.cls === "timeout" && shortened) continue; // our own run deadline, not the provider's fault
+    if (r.cls === "model_unavailable" && (r.httpStatus === 404 || r.httpStatus === 403)) {
       // A retired/unknown model id is a config problem, not a provider outage: retire just this model.
       await db.from("ai_model").upsert(
         { provider: c.p.id, model_id: c.m.id, status: "retired", last_error_class: r.cls,
@@ -180,13 +210,22 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
       await notify(db, {
         title: "AI model id is stale",
         service: c.p.id,
-        status: "HTTP 404",
+        status: `HTTP ${r.httpStatus}`,
         reason: `model ${c.m.id} unavailable: ${redactSecrets(r.reason, secrets).slice(0, 200)}`,
         action: "retired this model; other models and discovered fallbacks continue",
       });
       continue;
     }
-    if (r.cls === "rate_limited") continue; // try the next model; limits are often per model
+    if (r.cls === "rate_limited") {
+      // back this model off briefly (limits are often per model) and try the next one
+      await db.from("ai_model").upsert(
+        { provider: c.p.id, model_id: c.m.id, disabled_until: new Date(now().getTime() + RATE_LIMIT_BACKOFF_MS).toISOString(),
+          last_error_class: r.cls,
+          ...(models.has(`${c.p.id}|${c.m.id}`) ? {} : { family: c.m.family, roles: c.m.roles, source: c.discovered ? "discovered" : "config", status: "active" }) },
+        { onConflict: "provider,model_id" },
+      );
+      continue;
+    }
     if (r.cls === "quota_exhausted" && (c.p.quotaScope ?? "account") === "model") {
       await db.from("ai_model").upsert(
         { provider: c.p.id, model_id: c.m.id, disabled_until: endOfUtcDay(now()), last_error_class: r.cls,
@@ -202,7 +241,7 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
       });
       continue;
     }
-    const prev = states.get(c.p.id)?.consecutive_failures ?? 0;
+    const prev = states.get(c.p.id)?.consecutive_failures ?? 0; // already reset if a pause expired
     const failures = prev + 1;
     const st: ProviderState = {
       provider: c.p.id,
@@ -235,6 +274,15 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
   }
   if (!reservedAny) {
     log("warn", "callAI: no budget", { purpose: req.purpose, bucket: req.bucket });
+    await notify(db, {
+      title: "No free AI capacity right now",
+      service: "ai-router",
+      status: candidates.length ? "budget used" : "no usable provider",
+      reason: candidates.length
+        ? `daily ${req.bucket} budget used on every available provider`
+        : "no provider has a key, a usable model, or headroom this minute",
+      action: "work waits and resumes automatically when budget resets (00:00 UTC) or a provider frees up",
+    });
     return { ok: false, reason: "no_budget", attempts };
   }
   return { ok: false, reason: "all_failed", attempts };
