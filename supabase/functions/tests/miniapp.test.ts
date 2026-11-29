@@ -1,4 +1,4 @@
-import { assert, assertEquals, assertFalse } from "@std/assert";
+import { assert, assertEquals, assertStringIncludes, assertFalse } from "@std/assert";
 import { handleMiniApp } from "../_shared/miniapp/api.ts";
 import { asDb, FakeDb } from "./fakes.ts";
 
@@ -217,4 +217,43 @@ Deno.test("miniapp: me has no news when the user switched it off", async () => {
   db.rows("daily_news").push({ id: "n1", field: "qa", day, news_item_id: "i1", headline: "H", status: "approved" });
   db.rows("news_item").push({ id: "i1", url: "https://example.org/a" });
   assertEquals((await call(db, { op: "me" })).json.news, null);
+});
+
+// ---- "learn anything" custom topics from the Mini App --------------------------------------
+function withRate(db: FakeDb) {
+  const counts = new Map<string, number>();
+  db.rpcHandlers.rate_hit = (a) => { const k = String(a.p_key); counts.set(k, (counts.get(k) ?? 0) + 1); return counts.get(k)! <= Number(a.p_max); };
+  return db;
+}
+Deno.test("miniapp: custom queues a reviewed lesson on any topic the user types", async () => {
+  const db = withRate(world());
+  const r = await call(db, { op: "custom", topic: "  Kafka   consumer groups " });
+  assertEquals(r.status, 200);
+  assertEquals(r.json.ok, true);
+  assertEquals(r.json.topic, "Kafka consumer groups");
+  const job = db.rows("ai_job").find((j) => j.kind === "custom_lesson")!;
+  assertEquals(job.custom_topic_text, "Kafka consumer groups");
+  assertEquals(job.requested_by, "u1");
+});
+Deno.test("miniapp: custom shares the chat's 3-a-day limit and explains it kindly", async () => {
+  const db = withRate(world());
+  for (const t of ["a1", "a2", "a3"]) assertEquals((await call(db, { op: "custom", topic: `topic ${t}` })).json.ok, true);
+  const r = await call(db, { op: "custom", topic: "topic a4" });
+  assertEquals(r.json.ok, false);
+  assertStringIncludes(r.json.message, "daily limit");
+  assertEquals(db.rows("ai_job").filter((j) => j.kind === "custom_lesson").length, 3);
+});
+Deno.test("miniapp: custom rejects an empty or too-short topic", async () => {
+  const db = withRate(world());
+  assertEquals((await call(db, { op: "custom", topic: " " })).status, 400);
+  assertEquals((await call(db, { op: "custom", topic: 42 })).status, 400);
+});
+Deno.test("miniapp: a ready custom lesson is served before regular topic lessons", async () => {
+  const db = world();
+  db.rows("topic").push({ id: "t-cu", slug: "user-1", name: "Kafka", field: "custom", source: "user", status: "active" });
+  db.rows("user_topic").push({ user_id: "u1", topic_id: "t-cu" });
+  db.rows("lesson").push({ id: "LC", topic_id: "t-cu", title: "Kafka groups", level: "intermediate", status: "approved", created_at: "2026-11-29" });
+  db.rows("lesson_step").push({ id: "sc", lesson_id: "LC", idx: 0, widget: "read", content: { text: "Groups share partitions." }, answer: null, why: null });
+  const r = await call(db, { op: "next" });
+  assertEquals(r.json.title, "Kafka groups");
 });

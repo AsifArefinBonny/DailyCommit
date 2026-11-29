@@ -64,6 +64,25 @@ Deno.test("syncCatalog: upserts all topics and retires stale config topics", asy
   assertEquals(any.status, "active");
 });
 
+Deno.test("syncCatalog: people following a field automatically get the field's new topics", async () => {
+  const db = new FakeDb({
+    topic: [
+      { id: "td", slug: "test-design", name: "Test Design", field: "qa", source: "config", status: "active" },
+      { id: "cu", slug: "user-x", name: "Kafka", field: "custom", source: "user", status: "active" },
+    ],
+    user_topic: [{ user_id: "u1", topic_id: "td" }, { user_id: "u2", topic_id: "cu" }],
+  });
+  const r = await syncCatalog(asDb(db));
+  const qaSlugs = CATALOG.find((f) => f.slug === "qa")!.topics.map((t) => t.slug);
+  const u1 = db.rows("user_topic").filter((x) => x.user_id === "u1")
+    .map((x) => db.rows("topic").find((t) => t.id === x.topic_id)!.slug).sort();
+  assertEquals(u1, [...qaSlugs].sort(), "u1 follows every QA topic, nothing from other fields");
+  assertEquals(db.rows("user_topic").filter((x) => x.user_id === "u2").length, 1, "custom-topic followers get nothing extra");
+  assertEquals(r.followed, qaSlugs.length - 1);
+  // idempotent
+  assertEquals((await syncCatalog(asDb(db))).followed, 0);
+});
+
 // ---- extra maintenance guards ----------------------------------------------
 import { familyOf } from "../_shared/config/providers.ts";
 import { SECRET_ENV_NAMES } from "../_shared/env.ts";

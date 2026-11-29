@@ -5,6 +5,7 @@ import { type Bot, esc } from "./tg.ts";
 import { cb, newToken } from "./tokens.ts";
 import { logEvent } from "./users.ts";
 import { newsFor, newsHtml } from "../news/serve.ts";
+import { MINIAPP_URL } from "./setup.ts";
 
 export interface SendOpts {
   /** pause between messages to respect Telegram's ~30 msg/s global limit */
@@ -99,7 +100,7 @@ export async function runCustomReady(db: Db, bot: Bot) {
       const t = await newToken(db, j.requested_by, "lesson_start", { lesson: j.lesson_id });
       await sendOrPause(db, bot, j.requested_by, user.chat_id,
         `✨ Your lesson on <b>${esc(j.custom_topic_text)}</b> is ready — checked by two AIs.`,
-        { inline_keyboard: [[{ text: "▶ Start it", callback_data: cb(t) }]] });
+        { inline_keyboard: [[{ text: "▶ Start it here", callback_data: cb(t) }, { text: "📱 Open in app", web_app: { url: `${MINIAPP_URL}#/learn` } }]] });
     } else {
       await sendOrPause(db, bot, j.requested_by, user.chat_id,
         `😕 I couldn't produce a lesson on <b>${esc(j.custom_topic_text)}</b> that passed my quality check. ` +

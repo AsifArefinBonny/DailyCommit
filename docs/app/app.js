@@ -109,7 +109,33 @@ async function home() {
     !u.onboarded ? h("div", { class: "card" }, h("b", {}, "One more step"),
       h("p", { class: "muted" }, "Pick your topics in Settings so your daily lesson and industry news can arrive each morning."),
       h("button", { onclick: () => (location.hash = "#/settings") }, "⚙️ Pick my topics")) : null,
+    learnAnything(),
     me.news ? newsCard(me.news) : null);
+}
+
+// "Learn anything": type a topic, two AIs write + check a lesson, the bot pings you when it's ready.
+function learnAnything() {
+  const input = h("input", { type: "text", maxlength: 60, placeholder: "e.g. Kafka consumer groups", "aria-label": "Topic to learn",
+    style: "width:100%;padding:12px;border-radius:12px;border:1px solid var(--bg2);background:var(--bg);color:var(--text);font:inherit" });
+  const status = h("p", { class: "muted", hidden: true });
+  const go = h("button", { style: "margin-top:8px", onclick: async () => {
+    const topic = input.value.trim();
+    if (topic.length < 3) return toast("Type a topic first");
+    go.disabled = true;
+    try {
+      const r = await api("custom", { topic });
+      status.hidden = false;
+      if (r.ok) {
+        haptic("success");
+        status.textContent = `🧠 Preparing your lesson on “${r.topic}”. A second AI checks it first, usually a few minutes. The bot will message you when it's ready, and it'll be first in Learn.`;
+        input.value = "";
+      } else status.textContent = r.message;
+    } catch (e) { toast(e.message || "Couldn't send — try again"); }
+    go.disabled = false;
+  } }, "✨ Make me a lesson");
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+  return h("div", { class: "card" }, h("b", {}, "✨ Learn anything"),
+    h("p", { class: "muted" }, "Type any tech topic and AI will write a short lesson on it (3 a day)."), input, go, status);
 }
 
 function newsCard(n) {
@@ -134,7 +160,7 @@ async function learn() {
   if (l.preparing) {
     return show(h("div", { class: "card" }, h("h1", {}, "🧪 Out of questions — for now"),
       h("p", {}, "You've finished every lesson we have for your topics. Fresh ones are being written and checked by two AIs — usually a few minutes. Come back here a little later for more, and the bot will message you when the next one is ready."),
-      h("button", { class: "secondary", onclick: () => (location.hash = "#/home") }, "‹ Back home")));
+      h("button", { class: "secondary", onclick: () => (location.hash = "#/home") }, "‹ Back home")), learnAnything());
   }
   state.lesson = l;
   renderStep();

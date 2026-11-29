@@ -6,6 +6,7 @@ import { verifyInitData, type WebAppUser } from "../webapp_auth.ts";
 import { answersMatch } from "../lesson/grade.ts";
 import type { StepRow } from "../bot/render.ts";
 import { newsFor } from "../news/serve.ts";
+import { requestCustomLesson } from "../lesson/custom.ts";
 import { DAILY_LESSON_CAP, limitReachedText, pickLesson } from "../bot/serve.ts";
 import { updateReview } from "../bot/session.ts";
 import { validTimezone } from "../bot/onboarding.ts";
@@ -102,6 +103,11 @@ async function route(db: Db, user: AppUser, b: Record<string, unknown>): Promise
     case "settings": return settings(db, user, b.patch);
     case "topics": return topics(db, user, b.fields, b.timezone);
     case "leaderboard": return leaderboard(db, user);
+    case "custom": {
+      const topic = typeof b.topic === "string" ? b.topic.replace(/\s+/g, " ").trim() : "";
+      if (topic.length < 3) throw new HttpError(400, "Type a topic (at least 3 letters)");
+      return requestCustomLesson(db, user, topic);
+    }
     default: throw new HttpError(400, "unknown op");
   }
 }

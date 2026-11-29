@@ -34,6 +34,9 @@ export async function pickLesson(db: Db, userId: string): Promise<Pick> {
   const { data: lessons } = await db.from("lesson").select("id, topic_id, level, created_at")
     .eq("status", "approved").in("topic_id", topicIds).order("created_at", { ascending: true });
   const levelOf = new Map(topics.map((t) => [t.topic_id, t.level]));
+  // a lesson the person asked for ("learn anything") comes first
+  const { data: own } = await db.from("topic").select("id").in("id", topicIds).eq("source", "user");
+  const custom = new Set(((own ?? []) as { id: string }[]).map((t) => t.id));
   const candidates = ((lessons ?? []) as LessonRow[]).filter((l) => !seen.has(l.id));
   const done = new Map<string, number>();
   for (const r of rows) {
@@ -41,6 +44,7 @@ export async function pickLesson(db: Db, userId: string): Promise<Pick> {
     if (l) done.set(l.topic_id, (done.get(l.topic_id) ?? 0) + 1);
   }
   const ranked = candidates.sort((a, b) =>
+    (custom.has(a.topic_id) ? 0 : 1) - (custom.has(b.topic_id) ? 0 : 1) ||
     (a.level === levelOf.get(a.topic_id) ? 0 : 1) - (b.level === levelOf.get(b.topic_id) ? 0 : 1) ||
     (done.get(a.topic_id) ?? 0) - (done.get(b.topic_id) ?? 0)
   );

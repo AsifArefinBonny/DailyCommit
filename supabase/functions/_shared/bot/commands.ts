@@ -5,16 +5,10 @@ import type { Ctx } from "./session.ts";
 import { esc } from "./tg.ts";
 import { cb, newToken, type TokenRow } from "./tokens.ts";
 import { type AppUser, logEvent } from "./users.ts";
+import { requestCustomLesson } from "../lesson/custom.ts";
 
 const MAX_FEEDBACK = 2000;
 const FEEDBACK_PER_DAY = 5;
-const CUSTOM_PER_DAY = 3;
-const CUSTOM_GLOBAL_PER_DAY = 50;
-
-async function sha(s: string): Promise<string> {
-  const d = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`dailycommit:${s}`));
-  return Array.from(new Uint8Array(d), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 24);
-}
 
 export const HELP = [
   "<b>DailyCommit</b> — five focused minutes a day.",
@@ -133,31 +127,11 @@ export async function resume(ctx: Ctx, user: AppUser) {
 
 // ---- custom topics ------------------------------------------------------------------------------
 export async function customLesson(ctx: Ctx, user: AppUser, text: string) {
-  const topic = text.replace(/\s+/g, " ").trim().slice(0, 60);
-  const day = new Date().toISOString().slice(0, 10);
-  // keyed by a hash of the Telegram id so the limit survives "delete my data" without storing the id itself
-  const { data: mine } = await ctx.db.rpc("rate_hit", { p_key: `custom:${await sha(String(user.telegram_user_id))}:${day}`, p_max: CUSTOM_PER_DAY });
-  if (mine === false) {
-    return ctx.bot.send(ctx.chatId, `You've requested ${CUSTOM_PER_DAY} custom topics today — that's the daily limit so the free AI quota lasts for everyone. Try again tomorrow! 🙏`);
-  }
-  const { data: all } = await ctx.db.rpc("rate_hit", { p_key: `custom-global:${day}`, p_max: CUSTOM_GLOBAL_PER_DAY });
-  if (all === false) {
-    return ctx.bot.send(ctx.chatId, "Lots of custom requests today — please try again tomorrow. Meanwhile /learn has fresh lessons for you. 🙏");
-  }
-  const slug = `user-${crypto.randomUUID().slice(0, 8)}`;
-  const { data: t } = await ctx.db.from("topic").insert({
-    slug, name: topic, field: "custom", source: "user", status: "pending", concepts: [],
-  }).select("id").single();
-  const topicId = (t as { id: string }).id;
-  await ctx.db.from("ai_job").insert({
-    kind: "custom_lesson", topic_id: topicId, level: "intermediate", requested_by: user.id,
-    custom_topic_text: topic, state: "write", priority: 10, attempts: 0,
-  });
-  await ctx.db.from("user_topic").upsert({ user_id: user.id, topic_id: topicId }, { onConflict: "user_id,topic_id" });
-  await logEvent(ctx.db, user.id, "custom_topic", { topic });
+  const r = await requestCustomLesson(ctx.db, user, text);
+  if (!r.ok) return ctx.bot.send(ctx.chatId, r.message);
   const s = await newToken(ctx.db, user.id, "lesson_start", {});
   await ctx.bot.send(ctx.chatId,
-    `🧠 I'm preparing your lesson on <b>${esc(topic)}</b> — a second AI checks it before you see it. I'll send it as soon as it's ready (usually a few minutes).\n\nWant a lesson from your topics meanwhile?`,
+    `🧠 I'm preparing your lesson on <b>${esc(r.topic)}</b> — a second AI checks it before you see it. I'll send it as soon as it's ready (usually a few minutes).\n\nWant a lesson from your topics meanwhile?`,
     { inline_keyboard: [[{ text: "▶ Start a lesson", callback_data: cb(s) }]] });
 }
 
