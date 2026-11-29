@@ -1,6 +1,7 @@
 /* DailyCommit Mini App — vanilla JS, no build step. All text is set via textContent (no HTML injection). */
 "use strict";
-const API = "https://ybblpzymovvngtllrsbn.supabase.co/functions/v1/miniapp-api";
+// Pinned to the database's region: every DB round trip stays local, wherever the user is.
+const API = "https://ybblpzymovvngtllrsbn.supabase.co/functions/v1/miniapp-api?forceFunctionRegion=ap-south-1";
 const tg = window.Telegram && window.Telegram.WebApp;
 const view = document.getElementById("view");
 let state = { me: null, lesson: null };
@@ -96,9 +97,26 @@ async function loadMe(force) {
 }
 
 // ---- Home ---------------------------------------------------------------------------------------
+// Last-known "me" per Telegram user, so Home paints instantly and refreshes quietly.
+const ME_KEY = () => `dc_me_${tg?.initDataUnsafe?.user?.id ?? "x"}`;
+function cachedMe() { try { return JSON.parse(localStorage.getItem(ME_KEY()) || "null"); } catch (_) { return null; } }
+function saveMe(me) { try { localStorage.setItem(ME_KEY(), JSON.stringify(me)); } catch (_) { /* optional */ } }
+
 async function home() {
-  show(h("div", { class: "loading" }, "Loading…"));
+  const cached = cachedMe();
+  if (cached && cached.user?.onboarded) renderHome(cached);
+  else show(h("div", { class: "loading" }, "Loading…"));
   const me = await loadMe(true);
+  saveMe(me);
+  if (currentName() !== "home") return; // the user already moved on
+  // don't wipe what they're typing; only re-render when something changed
+  const typing = document.activeElement && document.activeElement.tagName === "INPUT";
+  if (cached && !typing && JSON.stringify(cached) === JSON.stringify(me)) return;
+  if (cached && typing) return;
+  renderHome(me);
+}
+
+function renderHome(me) {
   const u = me.user;
   if (!u.onboarded) return onboarding(me);
   show(
@@ -380,11 +398,25 @@ function orderSteps(area, s) {
 }
 
 let mermaidId = 0;
+// The diagram library is ~2.7 MB: load it only when a lesson actually has a diagram.
+let mermaidLoading = null;
+function loadMermaid() {
+  if (window.mermaid) return Promise.resolve();
+  mermaidLoading ??= new Promise((res, rej) => {
+    const sc = document.createElement("script");
+    sc.src = "https://cdn.jsdelivr.net/npm/mermaid@11.4.1/dist/mermaid.min.js";
+    sc.integrity = "sha384-rbtjAdnIQE/aQJGEgXrVUlMibdfTSa4PQju4HDhN3sR2PmaKFzhEafuePsl9H/9I";
+    sc.crossOrigin = "anonymous";
+    sc.onload = () => res(); sc.onerror = (e) => { mermaidLoading = null; rej(e); };
+    document.head.append(sc);
+  });
+  return mermaidLoading;
+}
 function diagram(src) {
   if (!src) return null;
   const box = h("div", { class: "diagram" }, h("span", { class: "muted" }, "Loading diagram…"));
   const tryRender = async () => {
-    if (!window.mermaid) return setTimeout(tryRender, 300);
+    try { await loadMermaid(); } catch (_) { return box.replaceChildren(h("pre", {}, src)); }
     try {
       window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "default" });
       const { svg } = await window.mermaid.render(`m${++mermaidId}`, src);
@@ -672,7 +704,7 @@ async function board() {
 // ---- Settings -------------------------------------------------------------------------------------
 const TIMEZONES = ["Asia/Dhaka", "Asia/Kolkata", "Asia/Dubai", "Asia/Singapore", "Asia/Tokyo", "Europe/London", "Europe/Berlin", "America/New_York", "America/Chicago", "America/Los_Angeles", "Australia/Sydney", "UTC"];
 async function settings() {
-  const me = await loadMe(true);
+  const me = state.me || await loadMe(true);
   const u = me.user;
   const save = async (patch) => { await api("settings", { patch }); state.me = null; toast("Saved ✓"); };
   const tz = h("select", { onchange: (e) => save({ timezone: e.target.value }) },

@@ -17,6 +17,14 @@ export const SHORT_DESCRIPTION = "5-minute interactive tech lessons daily. Strea
 export const MINIAPP_URL = "https://asifarefinbonny.github.io/DailyCommit/app/";
 export const LOGO_URL = "https://raw.githubusercontent.com/AsifArefinBonny/DailyCommit/main/assets/brand/avatar-512.png";
 
+/** The project's database region; functions run here so DB round trips stay local (~ms, not ~150 ms each). */
+export const DB_REGION = "ap-south-1";
+
+/** Telegram calls from Europe; pin the webhook to the DB's region instead of the caller's nearest one. */
+export function webhookUrl(supabaseUrl: string, region: string | undefined): string {
+  return `${supabaseUrl}/functions/v1/telegram-webhook?forceFunctionRegion=${region || DB_REGION}`;
+}
+
 export async function setupBot(
   token: string,
   webhookUrl: string,

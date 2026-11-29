@@ -27,6 +27,8 @@ export interface TgFrom {
   language_code?: string;
 }
 
+const SEEN_REFRESH_MS = 10 * 60_000;
+
 /** Finds or creates the user. Stores only id, chat id, first name and language (privacy rule §6.0). */
 export async function ensureUser(db: Db, from: TgFrom, chatId: number): Promise<{ user: AppUser; isNew: boolean }> {
   const { data: existing } = await db.from("app_user").select("*").eq("telegram_user_id", from.id).maybeSingle();
@@ -34,10 +36,12 @@ export async function ensureUser(db: Db, from: TgFrom, chatId: number): Promise<
   const nowIso = new Date().toISOString();
   if (existing) {
     const u = existing as AppUser;
-    const patch: Record<string, unknown> = { last_seen_at: nowIso };
+    const patch: Record<string, unknown> = {};
+    const seen = Date.parse((u as AppUser & { last_seen_at?: string }).last_seen_at ?? "") || 0;
+    if (Date.now() - seen > SEEN_REFRESH_MS) patch.last_seen_at = nowIso; // skip a write on every tap
     if (u.chat_id !== chatId) patch.chat_id = chatId;
     if (name && u.display_name !== name) patch.display_name = name;
-    await db.from("app_user").update(patch).eq("id", u.id);
+    if (Object.keys(patch).length) await db.from("app_user").update(patch).eq("id", u.id);
     return { user: { ...u, ...patch } as AppUser, isNew: false };
   }
   const { data, error } = await db.from("app_user").insert({

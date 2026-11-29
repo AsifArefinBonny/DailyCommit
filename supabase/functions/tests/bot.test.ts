@@ -315,3 +315,31 @@ Deno.test("security: custom topics are limited per Telegram account even after d
   assertEquals(w.db.rows("ai_job").filter((j) => j.kind === "custom_lesson").length, 3);
   assert([...counts.keys()].some((k) => k.startsWith("custom:") && !k.includes("5001")), "keyed by a hash, not the raw id");
 });
+
+// ---- performance ------------------------------------------------------------------------------
+import { webhookUrl } from "../_shared/bot/setup.ts";
+import { ensureUser } from "../_shared/bot/users.ts";
+Deno.test("perf: webhook is pinned to the database's region (no cross-continent round trips)", () => {
+  assertEquals(webhookUrl("https://x.supabase.co", "ap-south-1"), "https://x.supabase.co/functions/v1/telegram-webhook?forceFunctionRegion=ap-south-1");
+  assertEquals(webhookUrl("https://x.supabase.co", undefined), "https://x.supabase.co/functions/v1/telegram-webhook?forceFunctionRegion=ap-south-1");
+});
+Deno.test("perf: a returning user seen minutes ago costs one read, no write", async () => {
+  const db = new FakeDb({ app_user: [{ id: "u1", telegram_user_id: 5001, chat_id: 5001, display_name: "Asif", last_seen_at: new Date(Date.now() - 60_000).toISOString() }] });
+  let writes = 0;
+  const orig = db.from.bind(db);
+  (db as unknown as { from: (t: string) => unknown }).from = (t: string) => {
+    const q = orig(t) as unknown as Record<string, (...a: unknown[]) => unknown>;
+    const up = q.update.bind(q);
+    q.update = (...a: unknown[]) => (writes++, up(...a));
+    return q;
+  };
+  await ensureUser(asDb(db), { id: 5001, first_name: "Asif" }, 5001);
+  assertEquals(writes, 0);
+});
+Deno.test("perf: last_seen is still refreshed when it's stale, and name/chat changes are saved", async () => {
+  const db = new FakeDb({ app_user: [{ id: "u1", telegram_user_id: 5001, chat_id: 5001, display_name: "Asif", last_seen_at: "2026-01-01T00:00:00Z" }] });
+  await ensureUser(asDb(db), { id: 5001, first_name: "Asif" }, 5001);
+  assert(String(db.rows("app_user")[0].last_seen_at) > "2026-01-01T00:00:00Z");
+  await ensureUser(asDb(db), { id: 5001, first_name: "Asif B" }, 5001);
+  assertEquals(db.rows("app_user")[0].display_name, "Asif B");
+});

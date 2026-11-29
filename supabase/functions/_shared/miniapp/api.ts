@@ -64,7 +64,11 @@ export async function handleMiniApp(req: Request, deps: MiniAppDeps): Promise<Re
 
   try {
     const minute = new Date().toISOString().slice(0, 16);
-    const { data: allowed } = await deps.db.rpc("rate_hit", { p_key: `mini:${who.userId}:${minute}`, p_max: MINI_PER_MIN });
+    // rate check and user lookup in parallel: one round trip instead of three
+    const [{ data: allowed }, userP] = await Promise.all([
+      deps.db.rpc("rate_hit", { p_key: `mini:${who.userId}:${minute}`, p_max: MINI_PER_MIN }),
+      currentUser(deps.db, who).then((u) => ({ u }), (e) => ({ e })),
+    ]);
     if (allowed === false) return json(429, { error: "slow down" });
     const isOwner = String(who.userId) === (getOptionalEnv("OWNER_TELEGRAM_ID") ?? "");
     if (String(body.op ?? "").startsWith("admin_")) {
@@ -73,7 +77,8 @@ export async function handleMiniApp(req: Request, deps: MiniAppDeps): Promise<Re
       if (!fresh) return json(401, { error: "please reopen the app" });
       return json(200, await adminOp(deps.db, deps.bot, String(body.op), body));
     }
-    const user = await currentUser(deps.db, who);
+    if ("e" in userP) throw userP.e;
+    const user = userP.u;
     const out = await route(deps.db, user, body);
     if (body.op === "me") (out as Record<string, unknown>).isOwner = isOwner;
     return json(200, out);
@@ -89,8 +94,7 @@ export async function handleMiniApp(req: Request, deps: MiniAppDeps): Promise<Re
 
 async function currentUser(db: Db, who: WebAppUser): Promise<AppUser> {
   const { user } = await ensureUser(db, { id: who.userId, first_name: who.firstName ?? undefined, language_code: who.languageCode ?? undefined }, who.userId);
-  const { data } = await db.from("app_user").select("*").eq("id", user.id).single();
-  return (data ?? user) as AppUser;
+  return user; // ensureUser already read the full row
 }
 
 async function route(db: Db, user: AppUser, b: Record<string, unknown>): Promise<unknown> {
@@ -123,14 +127,17 @@ async function route(db: Db, user: AppUser, b: Record<string, unknown>): Promise
 
 // ---- profile -------------------------------------------------------------------------------
 async function me(db: Db, u: AppUser) {
-  const { data: follows } = await db.from("user_topic").select("topic_id").eq("user_id", u.id);
+  const today = localDate(u.timezone);
+  // independent lookups in parallel
+  const [{ data: follows }, { data: act }, briefing] = await Promise.all([
+    db.from("user_topic").select("topic_id").eq("user_id", u.id),
+    db.from("daily_activity").select("lessons_completed").eq("user_id", u.id).eq("activity_date", today).maybeSingle(),
+    newsBriefing(db, u.id, u as AppUser & { profession?: string | null; industry?: string | null }).catch(() => []),
+  ]);
   const ids = ((follows ?? []) as { topic_id: string }[]).map((f) => f.topic_id);
   const { data: tps } = ids.length ? await db.from("topic").select("id, field").in("id", ids) : { data: [] };
   const myFields = new Set(((tps ?? []) as { field: string }[]).map((t) => t.field));
-  const today = localDate(u.timezone);
-  const { data: act } = await db.from("daily_activity").select("lessons_completed").eq("user_id", u.id).eq("activity_date", today).maybeSingle();
   const x = u as AppUser & { nickname?: string; show_on_leaderboard?: boolean; streak_freezes?: number; profession?: string | null; industry?: string | null };
-  const briefing = await newsBriefing(db, u.id).catch(() => []);
   return {
     news: briefing[0] ?? null,
     briefing,

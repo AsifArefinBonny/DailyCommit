@@ -7,7 +7,7 @@ import { buildHealthReport } from "../_shared/report.ts";
 import { tgSend, type TgResult } from "../_shared/telegram.ts";
 import type { Bot } from "../_shared/bot/tg.ts";
 import { runCustomReady, runDispatch, runNudge } from "../_shared/bot/dispatch.ts";
-import { setupBot } from "../_shared/bot/setup.ts";
+import { setupBot, webhookUrl } from "../_shared/bot/setup.ts";
 import { runRivals } from "../_shared/miniapp/rivals.ts";
 import { runAiTester, runQualityCheck } from "../_shared/miniapp/quality.ts";
 import { fetchNews, newsFields, pickDailyNews } from "../_shared/news/pipeline.ts";
@@ -159,7 +159,8 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
       }
       case "bot-setup": {
         const r = await setupBot(
-          getEnv("TELEGRAM_BOT_TOKEN"), `${getEnv("SUPABASE_URL")}/functions/v1/telegram-webhook`,
+          // the scheduler is invoked from the database, so SB_REGION here is the DB's region
+          getEnv("TELEGRAM_BOT_TOKEN"), webhookUrl(getEnv("SUPABASE_URL"), Deno.env.get("SB_REGION")),
           getEnv("TELEGRAM_WEBHOOK_SECRET"), deps.fetch,
         );
         return { status: "ok", detail: r };

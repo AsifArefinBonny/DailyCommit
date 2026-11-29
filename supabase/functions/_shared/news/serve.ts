@@ -28,25 +28,29 @@ async function card(db: Db, r: NewsRow | undefined): Promise<NewsCard | null> {
  * Today's briefing for one person (news on): one story for their role and one from their industry.
  * People who haven't told us their role yet get one story from the fields they study.
  */
-export async function newsBriefing(db: Db, userId: string): Promise<NewsCard[]> {
-  const { data: u } = await db.from("app_user").select("news_enabled, profession, industry").eq("id", userId).maybeSingle();
-  const user = u as { news_enabled?: boolean; profession?: string | null; industry?: string | null } | null;
+export async function newsBriefing(
+  db: Db, userId: string, known?: { news_enabled?: boolean; profession?: string | null; industry?: string | null },
+): Promise<NewsCard[]> {
+  let user = known ?? null;
+  if (!user) {
+    const { data: u } = await db.from("app_user").select("news_enabled, profession, industry").eq("id", userId).maybeSingle();
+    user = u as typeof known ?? null;
+  }
   if (user?.news_enabled === false) return [];
-  const out: (NewsCard | null)[] = [];
   const role = professionField(user?.profession);
-  if (role) out.push(await card(db, (await latestFor(db, [role]))[0]));
-  else {
+  const roleCard = async (): Promise<NewsCard | null> => {
+    if (role) return card(db, (await latestFor(db, [role]))[0]);
     const { data: follows } = await db.from("user_topic").select("topic_id").eq("user_id", userId);
     const topicIds = ((follows ?? []) as { topic_id: string }[]).map((f) => f.topic_id);
-    if (topicIds.length) {
-      const { data: tps } = await db.from("topic").select("field").in("id", topicIds);
-      const fields = [...new Set(((tps ?? []) as { field: string }[]).map((t) => t.field))];
-      const rows = await latestFor(db, fields);
-      const best = rows.filter((r) => r.status === rows[0]?.status);
-      out.push(await card(db, best[new Date().getUTCDate() % Math.max(1, best.length)]));
-    }
-  }
-  if (user?.industry) out.push(await card(db, (await latestFor(db, [industryField(user.industry)]))[0]));
+    if (!topicIds.length) return null;
+    const { data: tps } = await db.from("topic").select("field").in("id", topicIds);
+    const fields = [...new Set(((tps ?? []) as { field: string }[]).map((t) => t.field))];
+    const rows = await latestFor(db, fields);
+    const best = rows.filter((r) => r.status === rows[0]?.status);
+    return card(db, best[new Date().getUTCDate() % Math.max(1, best.length)]);
+  };
+  const industryCard = async () => user?.industry ? card(db, (await latestFor(db, [industryField(user.industry)]))[0]) : null;
+  const out = await Promise.all([roleCard(), industryCard()]); // both stories at once
   return out.filter((c): c is NewsCard => !!c);
 }
 
