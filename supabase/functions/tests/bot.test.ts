@@ -55,7 +55,7 @@ async function onboard(w: ReturnType<typeof world>, who: { id: number; first_nam
 }
 
 // ---- onboarding & privacy ------------------------------------------------------------
-Deno.test("bot: /start creates a user with only minimal data and shows onboarding", async () => {
+Deno.test("bot: /start creates a user with only minimal data and asks one question: your role", async () => {
   const w = world();
   await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/start"));
   const u = w.db.rows("app_user")[0];
@@ -63,7 +63,8 @@ Deno.test("bot: /start creates a user with only minimal data and shows onboardin
   assertEquals(u.display_name, "Asif");
   assertFalse("username" in u);
   assertStringIncludes(w.bot.last().text!.toLowerCase(), "welcome");
-  assert(w.bot.buttons().some((b) => b.text.includes("Testing & QA")));
+  assertStringIncludes(w.bot.last().text!, "What do you do");
+  assert(w.bot.buttons().some((b) => b.text.includes("QA / Test Engineer")));
 });
 Deno.test("bot: skipping onboarding applies defaults and offers the first lesson", async () => {
   const w = world();
@@ -73,20 +74,45 @@ Deno.test("bot: skipping onboarding applies defaults and offers the first lesson
   assert(w.db.rows("user_topic").length > 0, "default topics assigned");
   assert(w.bot.buttons().some((b) => b.text.includes("Start")));
 });
-Deno.test("bot: picking fields saves exactly those topics", async () => {
+Deno.test("bot: 3 taps — role → topics (pre-picked from role) → time — then the first lesson", async () => {
   const w = world();
   await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "/start"));
-  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Python")));
-  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Done")));
-  // time, then prefs — take defaults
-  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("09:00")));
-  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Asia/Dhaka")));
-  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("1 a day")));
-  const topics = w.db.rows("user_topic").map((r) => r.topic_id);
-  assertEquals(topics, ["t-py"]);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Python Developer")));
+  assertEquals(w.db.rows("app_user")[0].profession, "python-dev");
+  assert(w.bot.buttons().some((b) => b.text.startsWith("✅") && b.text.includes("Python")), "role's field pre-selected");
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Looks good")));
+  assertStringIncludes(w.bot.last().text!, "When should your daily lesson arrive");
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Morning")));
   const u = w.db.rows("app_user")[0];
+  assertEquals(w.db.rows("user_topic").map((r) => r.topic_id), ["t-py"]);
+  assertEquals(u.delivery_time, "08:00");
+  assertEquals(u.lessons_per_day, 1);
+  assert(u.onboarded_at);
+  assert(w.bot.buttons().some((b) => b.text.includes("Start my first lesson")));
+});
+Deno.test("bot: onboarding guesses the time zone from the Telegram language (and says how to change it)", async () => {
+  const w = world();
+  const BN = { id: 5009, first_name: "Rafi", language_code: "bn" };
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(BN, "/start"));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(BN, w.bot.button("QA / Test Engineer")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(BN, w.bot.button("Looks good")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(BN, w.bot.button("Evening")));
+  const u = w.db.rows("app_user").find((x) => x.telegram_user_id === 5009)!;
   assertEquals(u.timezone, "Asia/Dhaka");
-  assertEquals(u.delivery_time, "09:00");
+  assertEquals(u.delivery_time, "20:00");
+  assertStringIncludes(w.bot.last().text!, "Asia/Dhaka");
+});
+Deno.test("bot: after the first lesson, industry is offered once (optional) for the news", async () => {
+  const w = world();
+  await startLesson(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Continue")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Duplicate")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Next")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("True")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Finish")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("industry")));
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Fintech")));
+  assertEquals(w.db.rows("app_user")[0].industry, "fintech");
 });
 Deno.test("bot: group chats are ignored", async () => {
   const w = world();

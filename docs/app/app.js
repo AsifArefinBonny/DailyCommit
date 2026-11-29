@@ -100,6 +100,7 @@ async function home() {
   show(h("div", { class: "loading" }, "Loading…"));
   const me = await loadMe(true);
   const u = me.user;
+  if (!u.onboarded) return onboarding(me);
   show(
     h("div", { class: "hero" },
       h("div", { class: "hero-top" },
@@ -109,11 +110,64 @@ async function home() {
       h("div", { class: "hero-stats" },
         h("span", {}, h("b", {}, u.xp), " XP"), h("span", {}, h("b", {}, u.longest), " best"), h("span", {}, h("b", {}, u.freezes), " ❄️"))),
     h("button", { onclick: () => (location.hash = "#/learn") }, me.today.done ? "▶ Take another lesson" : "▶ Start today's lesson"),
-    !u.onboarded ? h("div", { class: "card tight" }, h("b", {}, "One more step: "),
-      h("a", { href: "#/settings" }, "pick your topics"), h("span", { class: "muted" }, " so lessons and news arrive each morning.")) : null,
     !u.profession ? roleCard(me) : null,
     briefingCard(me.briefing || (me.news ? [me.news] : []), u),
     learnAnything());
+}
+
+// ---- Onboarding: 3 one-tap steps, then straight into the first lesson ------------------------------
+function onboarding(me) {
+  const st = { role: null, fields: new Set() };
+  const tabs = document.getElementById("tabs");
+  tabs.hidden = true;
+  const frame = (n, title, sub, ...body) => show(
+    h("div", { class: "ob-steps" }, [1, 2, 3].map((i) => h("i", { class: i <= n ? "on" : "" }))),
+    h("div", { class: "muted ob-n" }, `Step ${n} of 3`), h("h1", {}, title), sub ? h("p", { class: "muted" }, sub) : null, ...body);
+  const done = () => { tabs.hidden = false; state.me = null; };
+  const step1 = () => frame(1, `Welcome${me.user.name ? ", " + me.user.name : ""}! What do you do?`, "One tap — it shapes your lessons and your daily news.",
+    h("div", { class: "ob-grid" }, me.professions.map((p) => h("button", { class: "secondary", onclick: () => { st.role = p; st.fields = new Set([p.field]); step2(); } }, p.name))),
+    h("button", { class: "linkish", onclick: async () => {
+      await api("topics", { fields: me.fields.map((f) => f.slug), timezone: tz() }); done(); location.hash = "#/learn";
+    } }, "Skip — just show me lessons"));
+  const step2 = () => {
+    const chips = me.fields.map((f) => {
+      const c = h("button", { class: "chip" + (st.fields.has(f.slug) ? " on" : ""), onclick: () => { st.fields.has(f.slug) ? st.fields.delete(f.slug) : st.fields.add(f.slug); c.classList.toggle("on"); } }, `${f.emoji} ${f.name}`);
+      return c;
+    });
+    frame(2, "Your topics", "We picked these for your role. Tap to add more.", h("div", { class: "chips" }, chips),
+      h("button", { style: "margin-top:12px", onclick: () => (st.fields.size ? step3() : toast("Pick at least one")) }, "Looks good ▶"));
+  };
+  const step3 = () => frame(3, "When should your daily lesson arrive?", `Times are in your time zone (${tz() || "UTC"}).`,
+    h("div", { class: "ob-grid one" }, [["🌅 Morning", "08:00"], ["🍱 Lunch", "13:00"], ["🌙 Evening", "20:00"]].map(([l, t]) =>
+      h("button", { class: "secondary ob-time", onclick: async (e) => {
+        e.currentTarget.disabled = true;
+        try { await api("onboard", { profession: st.role.slug, fields: [...st.fields], delivery_time: t, timezone: tz() }); }
+        catch (err) { e.currentTarget.disabled = false; return toast(err.message || "Couldn't save — try again"); }
+        haptic("success"); ready(t);
+      } }, h("b", {}, l), h("span", { class: "muted" }, t)))));
+  const ready = (t) => show(h("div", { class: "celebrate" }, h("div", { class: "big" }, "🎉"), h("h1", {}, "You're all set!")),
+    h("div", { class: "card tight how" },
+      h("div", {}, "📖 ", h("b", {}, "Read"), " a short real-world scenario"),
+      h("div", {}, "✅ ", h("b", {}, "Answer"), " 2–4 quick questions"),
+      h("div", {}, "💡 ", h("b", {}, "See why"), " — then rate it 👍/👎"),
+      h("div", { class: "muted" }, `A new lesson arrives daily at ${t}. One a day builds your 🔥 streak.`)),
+    h("button", { onclick: () => { done(); location.hash = "#/learn"; } }, "▶ Start my first lesson (3 min)"));
+  step1();
+}
+function tz() { try { return Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (_) { return undefined; } }
+
+// After the first lesson: the one optional question (industry) — onboarding "on the go".
+function industryCard(me) {
+  const box = h("div", { class: "card tight" }, h("b", {}, "🏢 One last thing (optional)"),
+    h("div", { class: "muted" }, "Your industry adds one relevant tech story to your daily news."));
+  const sel = h("select", { "aria-label": "Industry" }, h("option", { value: "" }, "Choose industry…"), me.industries.map((i) => h("option", { value: i.slug }, i.name)));
+  const save = h("button", { class: "sm", onclick: async () => {
+    if (!sel.value) return toast("Choose one, or Skip");
+    await api("settings", { patch: { industry: sel.value } }); state.me = null; box.replaceChildren(h("span", {}, "✅ Saved — it'll be in tomorrow's briefing."));
+  } }, "Save");
+  const skip = h("button", { class: "secondary sm", onclick: () => { try { localStorage.setItem("dc_ind_skip", "1"); } catch (_) { /* optional */ } box.remove(); } }, "Skip");
+  box.append(h("div", { class: "inline", style: "margin-top:6px" }, sel, save, skip));
+  return box;
 }
 
 // Ask once: the daily news follows the person's role and industry, not the topics they study.
@@ -347,11 +401,15 @@ async function finishLesson() {
   haptic("success");
   state.me = null;
   const perfect = r.total > 0 && r.correct === r.total;
+  const meNow = await loadMe(true).catch(() => null);
+  let skipped = false; try { skipped = localStorage.getItem("dc_ind_skip") === "1"; } catch (_) { /* optional */ }
+  const askIndustry = meNow && !meNow.user.industry && !skipped;
   show(h("div", { class: "celebrate" },
     h("div", { class: "big" }, perfect ? "🏆" : "🎉"),
     h("h1", {}, perfect ? "Perfect lesson!" : "Lesson complete!")),
     strip([[`${r.correct}/${r.total}`, "score"], [`+${r.xp}`, "XP"], [`🔥 ${r.streak}`, "streak"]]),
     rateCard(l.ul),
+    askIndustry ? industryCard(meNow) : null,
     h("button", { onclick: () => learn() }, "▶ Next lesson"),
     h("div", { class: "row", style: "margin-top:6px" },
       h("button", { class: "secondary", onclick: () => (location.hash = "#/review/" + l.ul) }, "Review answers"),

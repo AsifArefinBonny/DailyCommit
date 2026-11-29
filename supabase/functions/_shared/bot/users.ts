@@ -16,6 +16,9 @@ export interface AppUser {
   longest_streak: number;
   xp: number;
   last_active_date: string | null;
+  language_code?: string | null;
+  profession?: string | null;
+  industry?: string | null;
 }
 
 export interface TgFrom {

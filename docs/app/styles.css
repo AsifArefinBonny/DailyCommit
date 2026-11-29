@@ -162,3 +162,18 @@ details summary { cursor: pointer; font-weight: 600; }
 .group input[type=checkbox]::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; }
 .group input[type=checkbox]:checked { background: var(--brand2); opacity: 1; }
 .group input[type=checkbox]:checked::after { transform: translateX(18px); }
+
+/* onboarding */
+.ob-steps { display: flex; gap: 6px; margin: 8px 0 6px; }
+.ob-steps i { flex: 1; height: 4px; border-radius: 2px; background: var(--bg2); }
+.ob-steps i.on { background: var(--brand1); }
+.ob-n { font-size: 12px; }
+.ob-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-top: 10px; }
+.ob-grid.one { grid-template-columns: 1fr; }
+.ob-grid button { font-weight: 500; font-size: 14px; padding: 10px 8px; line-height: 1.25; }
+.ob-time { display: flex; justify-content: space-between; align-items: center; padding: 14px 16px !important; font-size: 16px !important; }
+button.linkish { background: none; color: var(--link); font-weight: 500; margin-top: 6px; }
+.how { display: grid; gap: 6px; }
+.inline select { flex: 1; min-width: 0; max-width: none; }
+
+.tabs[hidden], [hidden] { display: none !important; }

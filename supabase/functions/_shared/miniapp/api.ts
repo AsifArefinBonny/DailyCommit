@@ -105,6 +105,7 @@ async function route(db: Db, user: AppUser, b: Record<string, unknown>): Promise
     case "settings": return settings(db, user, b.patch);
     case "topics": return topics(db, user, b.fields, b.timezone);
     case "leaderboard": return leaderboard(db, user);
+    case "onboard": return onboard(db, user, b);
     case "rate": {
       if (typeof b.useful !== "boolean") throw new HttpError(400, "useful must be true or false");
       const ul = await ownLesson(db, user, String(b.ul ?? ""));
@@ -140,7 +141,7 @@ async function me(db: Db, u: AppUser) {
       showOnLeaderboard: x.show_on_leaderboard !== false, paused: !!u.paused, onboarded: !!u.onboarded_at,
       profession: x.profession ?? null, industry: x.industry ?? null,
     },
-    professions: PROFESSIONS.map(({ slug, name }) => ({ slug, name })),
+    professions: PROFESSIONS.map(({ slug, name, field }) => ({ slug, name, field })),
     industries: INDUSTRIES,
     today: { done: ((act as { lessons_completed: number } | null)?.lessons_completed ?? 0) > 0 },
     fields: CATALOG.map((f) => ({ slug: f.slug, name: f.name, emoji: f.emoji, selected: myFields.has(f.slug) })),
@@ -332,6 +333,15 @@ async function settings(db: Db, u: AppUser, patch: unknown) {
   if (!entries.length) throw new HttpError(400, "empty patch");
   for (const [k, v] of entries) if (!SETTINGS[k] || !SETTINGS[k](v)) throw new HttpError(400, `invalid ${k}`);
   await db.from("app_user").update(Object.fromEntries(entries)).eq("id", u.id);
+  return { ok: true };
+}
+
+/** The whole new-user setup in one call: role, topics, delivery time (1 lesson/day), device time zone. */
+async function onboard(db: Db, u: AppUser, b: Record<string, unknown>) {
+  if (!SETTINGS.profession(b.profession) || b.profession === null) throw new HttpError(400, "pick your role");
+  if (!SETTINGS.delivery_time(b.delivery_time)) throw new HttpError(400, "pick a time");
+  await topics(db, u, b.fields, b.timezone); // validates fields; completes onboarding + time zone
+  await db.from("app_user").update({ profession: b.profession, delivery_time: b.delivery_time, lessons_per_day: 1 }).eq("id", u.id);
   return { ok: true };
 }
 

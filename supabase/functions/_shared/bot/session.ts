@@ -177,12 +177,16 @@ export async function finish(ctx: Ctx, user: AppUser, ulId: string) {
   const prog = await newToken(ctx.db, user.id, "progress", {});
   const fb = await newToken(ctx.db, user.id, "feedback_menu", { ul: ulId });
   const rate = await newToken(ctx.db, user.id, "rate", { ul: ulId });
+  // onboarding "on the go": the optional industry question comes after the first lesson, not before it
+  const { data: prof } = await ctx.db.from("app_user").select("industry").eq("id", user.id).maybeSingle();
+  const ind = (prof as { industry?: string | null } | null)?.industry ? null : await newToken(ctx.db, user.id, "ind_card", {});
   lines.push("", "<i>Was this lesson useful?</i>");
   await show(ctx, lines.join("\n"), {
     inline_keyboard: [
       row({ text: "👍 Useful", callback_data: cb(rate, "up") }, { text: "👎 Not useful", callback_data: cb(rate, "down") }),
       row({ text: "▶ Next lesson", callback_data: cb(next) }),
       row({ text: "📊 Progress", callback_data: cb(prog) }, { text: "💬 Feedback", callback_data: cb(fb) }),
+      ...(ind ? [row({ text: "🏢 Add your industry for news", callback_data: cb(ind) })] : []),
       [{ text: "✨ Open the app", web_app: { url: MINIAPP_URL } } as unknown as { text: string; callback_data: string }],
     ],
   });

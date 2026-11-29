@@ -6,7 +6,7 @@ import {
   customLesson, feedbackMenu, HELP, history, onDeleteConfirm, onFeedbackType, onSettings, onTzText, progress,
   resume, saveFeedback, settings, stop,
 } from "./commands.ts";
-import { fieldsCard, onFields, onPrefs, onTime, onTz } from "./onboarding.ts";
+import { industryCard, onFields, onIndustry, onPrefs, onRole, onRoutine, onTime, onTz, roleCard } from "./onboarding.ts";
 import { newsFor, newsHtml } from "../news/serve.ts";
 import { type Ctx, finish, onAnswer, onNext, onRate, startLesson } from "./session.ts";
 import { type Bot, esc } from "./tg.ts";
@@ -99,7 +99,7 @@ async function onMessage(ctx: Ctx, user: AppUser, isNew: boolean, m: NonNullable
     await ctx.db.from("bot_state").delete().eq("user_id", user.id);
     switch (cmd.split("@")[0].toLowerCase()) {
       case "/start":
-        if (isNew || !user.onboarded_at) return fieldsCard(ctx, user);
+        if (isNew || !user.onboarded_at) return roleCard(ctx, user);
         return greet(ctx, user);
       case "/learn":
         return arg ? customLesson(ctx, user, arg) : startLesson(ctx, user);
@@ -130,7 +130,7 @@ async function onMessage(ctx: Ctx, user: AppUser, isNew: boolean, m: NonNullable
     if (state.kind === "feedback") return saveFeedback(ctx, user, state.payload as { type: string; ul?: string }, text, photo);
     if (state.kind === "tz") return onTzText(ctx, user, state.payload, text);
   }
-  if (!user.onboarded_at) return fieldsCard(ctx, user);
+  if (!user.onboarded_at) return roleCard(ctx, user);
   return ctx.bot.send(ctx.chatId, `I'm a lesson bot, so I work best with buttons. 🙂\n\n${HELP}`);
 }
 
@@ -157,6 +157,10 @@ async function onCallback(ctx: Ctx, user: AppUser, q: NonNullable<Update["callba
   const a = parsed.arg;
   switch (tok.action_type) {
     case "ob_fields": return onFields(ctx, user, tok, a);
+    case "ob_role": return onRole(ctx, user, tok, a);
+    case "ob_routine": return onRoutine(ctx, user, tok, a);
+    case "ob_ind": return onIndustry(ctx, user, tok, a);
+    case "ind_card": ctx.messageId = undefined; return industryCard(ctx, user);
     case "ob_time": return onTime(ctx, user, tok, a);
     case "ob_tz": return onTz(ctx, user, tok, a);
     case "ob_prefs": return onPrefs(ctx, user, tok, a);

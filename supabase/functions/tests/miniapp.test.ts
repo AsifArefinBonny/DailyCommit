@@ -302,3 +302,25 @@ Deno.test("miniapp: role and industry can be saved and are returned with the cho
   assert(me.industries.some((i: { slug: string }) => i.slug === "healthcare"));
   assertEquals((await call(db, { op: "settings", patch: { profession: "astronaut" } })).status, 400);
 });
+
+// ---- 3-step onboarding in the app ------------------------------------------------------------
+Deno.test("miniapp: onboard sets role, topics, time, 1 lesson/day, device time zone — in one call", async () => {
+  const db = world();
+  const eve = db.rows("app_user").find((u) => u.id === "u2")!;
+  eve.onboarded_at = null;
+  db.rows("user_topic").splice(0); // fresh user
+  const r = await call(db, { op: "onboard", profession: "qa-engineer", fields: ["qa"], delivery_time: "08:00", timezone: "Asia/Dhaka" }, { id: 5002 });
+  assertEquals(r.status, 200);
+  assertEquals(eve.profession, "qa-engineer");
+  assertEquals(eve.delivery_time, "08:00");
+  assertEquals(eve.lessons_per_day, 1);
+  assertEquals(eve.timezone, "Asia/Dhaka");
+  assert(eve.onboarded_at);
+  assert(db.rows("user_topic").some((f) => f.user_id === "u2" && f.topic_id === "t-api"));
+});
+Deno.test("miniapp: onboard validates every value", async () => {
+  const db = world();
+  assertEquals((await call(db, { op: "onboard", profession: "astronaut", fields: ["qa"], delivery_time: "08:00" })).status, 400);
+  assertEquals((await call(db, { op: "onboard", profession: "qa-engineer", fields: [], delivery_time: "08:00" })).status, 400);
+  assertEquals((await call(db, { op: "onboard", profession: "qa-engineer", fields: ["qa"], delivery_time: "25:99" })).status, 400);
+});
