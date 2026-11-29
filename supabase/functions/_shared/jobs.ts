@@ -1,5 +1,5 @@
 import type { Db } from "./db.ts";
-import { type Alert, notifyOwner } from "./alert.ts";
+import { type Alert, type AlertOutcome, notifyOwner } from "./alert.ts";
 import { log } from "./log.ts";
 import { redactSecrets } from "./redact.ts";
 
@@ -17,7 +17,7 @@ export async function withJobRun(
   db: Db,
   job: string,
   fn: () => Promise<{ status: "ok" | "skipped"; detail?: Record<string, unknown> }>,
-  deps: { notify?: (db: Db, a: Alert) => Promise<"sent" | "deduped" | "failed"> } = {},
+  deps: { notify?: (db: Db, a: Alert) => Promise<AlertOutcome> } = {},
 ): Promise<JobResult> {
   const notify = deps.notify ?? ((d, a) => notifyOwner(d, a));
   const { data: run } = await db.from("job_run")
@@ -49,6 +49,7 @@ export async function withJobRun(
         status: "error ×2",
         reason: String(result.detail?.error ?? "unknown"),
         action: "will retry on next schedule",
+        urgent: true,
       });
     }
   }

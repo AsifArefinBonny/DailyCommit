@@ -1,10 +1,9 @@
 import type { Db } from "../db.ts";
 import { answersMatch } from "../lesson/grade.ts";
 import { line, MILESTONES } from "./copy.ts";
-import { pickLesson } from "./serve.ts";
+import { DAILY_LESSON_CAP, limitReachedText, pickLesson } from "./serve.ts";
 import { MINIAPP_URL } from "./setup.ts";
 
-const LESSONS_PER_DAY_CAP = 20;
 import { body, choices, header, result, type StepRow } from "./render.ts";
 import { type Bot, esc, type Keyboard } from "./tg.ts";
 import { cb, consumeToken, newToken, type TokenRow } from "./tokens.ts";
@@ -53,8 +52,9 @@ export async function startLesson(ctx: Ctx, user: AppUser, opts: { lessonId?: st
   if (!lessonId) {
     const p = await pickLesson(ctx.db, user.id);
     if (p.kind === "preparing") {
-      await show(ctx, "🧪 I'm preparing fresh lessons for your topics right now — usually a few minutes. " +
-        "I'll message you as soon as the next one is ready. Meanwhile, /progress shows how far you've come.");
+      await show(ctx, "🧪 You've finished every lesson we have for your topics — we're out of questions for the moment! " +
+        "Fresh ones are being prepared right now (usually a few minutes); I'll message you as soon as the next one is ready. " +
+        "Meanwhile, /progress shows how far you've come.");
       return;
     }
     lessonId = p.lessonId;
@@ -63,9 +63,9 @@ export async function startLesson(ctx: Ctx, user: AppUser, opts: { lessonId?: st
   if (!ulId) {
     if (!opts.redo) {
       const day = new Date().toISOString().slice(0, 10);
-      const { data: ok } = await ctx.db.rpc("rate_hit", { p_key: `lessons:${user.id}:${day}`, p_max: LESSONS_PER_DAY_CAP });
+      const { data: ok } = await ctx.db.rpc("rate_hit", { p_key: `lessons:${user.id}:${day}`, p_max: DAILY_LESSON_CAP });
       if (ok === false) {
-        await show(ctx, `🌟 You've done ${LESSONS_PER_DAY_CAP} lessons today — amazing! Come back tomorrow for more.`);
+        await show(ctx, limitReachedText());
         return;
       }
     }

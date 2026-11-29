@@ -76,30 +76,61 @@ Deno.test("alert: deduped within 60 minutes", async () => {
   assertEquals(sent, 0);
 });
 
-Deno.test("alert: sent after 60 minutes with formatted text", async () => {
+Deno.test("alert: normal alert goes to the admin inbox only — never to Telegram", async () => {
+  const db = new FakeDb();
+  let sent = 0;
+  const r = await notifyOwner(asDb(db), alertInput, {
+    now: () => now,
+    send: () => (sent++, Promise.resolve({ ok: true, status: 200 })),
+  });
+  assertEquals(r, "logged");
+  assertEquals(sent, 0);
+  const row = db.rows("alert_log")[0];
+  assertEquals(row.title, "Daily lesson failed");
+  assertEquals(row.action, "switched provider");
+  assertEquals(row.urgent, false);
+});
+
+Deno.test("alert: urgent alert also pings Telegram, formatted", async () => {
   const db = new FakeDb({
-    alert_log: [{ service: "OpenRouter", reason: "rate limited", sent_at: "2026-11-29T10:59:00.000Z" }],
+    alert_log: [{ service: "OpenRouter", reason: "rate limited", sent_at: "2026-11-29T05:59:00.000Z" }],
   });
   let text = "";
-  const r = await notifyOwner(asDb(db), alertInput, {
+  const r = await notifyOwner(asDb(db), { ...alertInput, urgent: true }, {
     now: () => now,
     send: (_c, t) => ((text = t), Promise.resolve({ ok: true, status: 200 })),
   });
   assertEquals(r, "sent");
-  assert(text.startsWith("⚠️ "));
+  assert(text.startsWith("🔴 "));
   assertStringIncludes(text, "service: OpenRouter");
+  assertStringIncludes(text, "Admin → Issues");
+  assertEquals(db.rows("alert_log").length, 2);
+});
+
+Deno.test("alert: urgent pings for one service at most every 6 hours (still logged)", async () => {
+  const db = new FakeDb({
+    alert_log: [{ service: "OpenRouter", reason: "other", urgent: true, sent_at: "2026-11-29T08:00:00.000Z" }],
+  });
+  let sent = 0;
+  const r = await notifyOwner(asDb(db), { ...alertInput, urgent: true }, {
+    now: () => now,
+    send: () => (sent++, Promise.resolve({ ok: true, status: 200 })),
+  });
+  assertEquals(r, "logged");
+  assertEquals(sent, 0);
   assertEquals(db.rows("alert_log").length, 2);
 });
 
 Deno.test("alert: secrets redacted in reason", async () => {
   const db = new FakeDb();
   let text = "";
-  await notifyOwner(asDb(db), { ...alertInput, reason: "bad key SECRETVALUE1" }, {
+  await notifyOwner(asDb(db), { ...alertInput, urgent: true, reason: "bad key SECRETVALUE1" }, {
     now: () => now,
     send: (_c, t) => ((text = t), Promise.resolve({ ok: true, status: 200 })),
   });
   assert(!text.includes("SECRETVALUE1"));
   assertStringIncludes(text, "[REDACTED]");
+  assert(!String(db.rows("alert_log")[0].reason).includes("SECRETVALUE1"));
 });
 
 // ---- jobs -----------------------------------------------------------------
@@ -123,7 +154,7 @@ Deno.test("jobs: alert when previous run also errored", async () => {
   let alerts = 0;
   await withJobRun(asDb(db), "bank-plan", () => {
     throw new Error("boom");
-  }, { notify: () => (alerts++, Promise.resolve("sent" as const)) });
+  }, { notify: (_d, a) => (alerts++, assertEquals(a.urgent, true), Promise.resolve("sent" as const)) });
   assertEquals(alerts, 1);
 });
 

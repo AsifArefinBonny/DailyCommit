@@ -24,6 +24,8 @@ export interface ProviderDef {
   /** "account": a daily-cap error means the whole provider is out (OpenRouter free tier).
    *  "model": caps are per model (Groq, Gemini) — try the provider's other models. Default account. */
   quotaScope?: "account" | "model";
+  /** model ids never to use (e.g. a free model that is always overloaded), even if discovery finds them */
+  skipModels?: string[];
   /** extra request fields for every call to this provider (e.g. low reasoning effort) */
   extraBody?: Record<string, unknown>;
   /** false when the provider has no OpenAI-style /models list (skip daily discovery) */
@@ -80,8 +82,9 @@ export const PROVIDERS: ProviderDef[] = [
     extraHeaders: { "HTTP-Referer": "https://github.com/AsifArefinBonny/DailyCommit", "X-Title": "DailyCommit" },
     models: [
       { id: "nvidia/nemotron-3-ultra-550b-a55b:free", roles: ["writer", "reviewer"], family: "nemotron" },
-      { id: "google/gemma-4-31b-it:free", roles: ["reviewer", "helper"], family: "gemma" },
     ],
+    // Always 429 upstream (Google AI Studio congestion on OpenRouter's free pool) — 0/16 ok on 2026-11-29.
+    skipModels: ["google/gemma-4-31b-it:free"],
   },
   {
     // Workers Free plan: 10,000 neurons/day, hard-capped (never billed without a paid plan).

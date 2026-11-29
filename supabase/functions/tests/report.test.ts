@@ -55,5 +55,5 @@ Deno.test("report: includes new users, new feedback (real vs AI tester) and open
   const text = await buildHealthReport(asDb(d), now);
   assertStringIncludes(text, "Users: 2 (+1 new in 24h)");
   assertStringIncludes(text, "Feedback (24h): 1 from users, 1 from AI testers");
-  assertStringIncludes(text, "Open issues: 1");
+  assertStringIncludes(text, "Open issues: 1 errors");
 });

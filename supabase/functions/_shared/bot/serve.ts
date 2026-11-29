@@ -2,6 +2,12 @@ import type { Db } from "../db.ts";
 
 interface LessonRow { id: string; topic_id: string; level: string; created_at: string }
 
+/** Lessons one person can start per day (abuse guard — generous on purpose). */
+export const DAILY_LESSON_CAP = 50;
+export function limitReachedText(): string {
+  return `🌟 You've done ${DAILY_LESSON_CAP} lessons today — amazing! We're out of questions for today. Come back tomorrow for more.`;
+}
+
 export type Pick =
   | { kind: "resume"; userLessonId: string; lessonId: string }
   | { kind: "lesson"; lessonId: string }

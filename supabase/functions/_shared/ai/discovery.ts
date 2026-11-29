@@ -1,7 +1,7 @@
 import type { Db } from "../db.ts";
 import { PROVIDERS, type ProviderDef, resolveBaseUrl, type Role } from "../config/providers.ts";
 import { getOptionalEnv } from "../env.ts";
-import { type Alert, notifyOwner } from "../alert.ts";
+import { type Alert, type AlertOutcome, notifyOwner } from "../alert.ts";
 import { log } from "../log.ts";
 
 const NON_CHAT = /(tts|image|embed|whisper|guard|audio|imagen|veo|-live|aqa|transcri|speech|banana|robotics|computer-use|moderation|omni|orpheus|lyria|genie|antigravity|research)/i;
@@ -33,6 +33,7 @@ interface ListedModel {
 }
 
 function usable(p: ProviderDef, m: ListedModel): boolean {
+  if (p.skipModels?.includes(m.id)) return false;
   if (p.id === "gemini") return GEMINI_ALLOW.test(m.id) && classifyModel(m.id) !== null;
   if (p.id !== "openrouter") return classifyModel(m.id) !== null;
   const free = m.id.endsWith(":free") && Number(m.pricing?.prompt ?? 1) === 0 && Number(m.pricing?.completion ?? 1) === 0;
@@ -57,7 +58,7 @@ export async function discoverModels(
   deps: {
     providers?: ProviderDef[];
     fetch?: typeof fetch;
-    notify?: (db: Db, a: Alert) => Promise<"sent" | "deduped" | "failed">;
+    notify?: (db: Db, a: Alert) => Promise<AlertOutcome>;
   } = {},
 ): Promise<Record<string, DiscoveryReport>> {
   const providers = deps.providers ?? PROVIDERS;

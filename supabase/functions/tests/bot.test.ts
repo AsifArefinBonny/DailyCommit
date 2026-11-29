@@ -186,7 +186,7 @@ Deno.test("bot: no unseen lesson → honest 'preparing' message and a priority j
   const userId = w.db.rows("app_user")[0].id;
   for (const l of ["L1", "L2"]) w.db.rows("user_lesson").push({ id: `d${l}`, user_id: userId, lesson_id: l, completed_at: "2026-11-28T00:00:00Z" });
   await handleUpdate({ db: asDb(w.db), bot: w.bot }, tap(ME, w.bot.button("Start")));
-  assertStringIncludes(w.bot.last().text!, "preparing");
+  assertStringIncludes(w.bot.last().text!, "out of questions");
   assert(w.db.rows("ai_job").length >= 1);
 });
 

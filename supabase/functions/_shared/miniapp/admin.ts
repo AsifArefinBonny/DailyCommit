@@ -13,6 +13,7 @@ export async function adminOp(db: Db, bot: Bot | undefined, op: string, b: Recor
     case "admin_overview": return overview(db);
     case "admin_issues": return issues(db);
     case "admin_resolve": return resolve(db, String(b.kind ?? ""), String(b.id ?? ""));
+    case "admin_resolve_all": return resolveAll(db);
     case "admin_feedback": return feedback(db);
     case "admin_reply": return reply(db, bot, String(b.id ?? ""), String(b.text ?? ""));
     case "admin_users": return users(db);
@@ -78,7 +79,7 @@ async function issues(db: Db) {
     db.from("app_error").select("*").eq("resolved", false).gte("at", since).order("at", { ascending: false }).limit(50),
     db.from("job_run").select("*").eq("status", "error").gte("started_at", since).order("started_at", { ascending: false }).limit(50),
     db.from("ai_call_log").select("provider, model, error_class, error_message, at").eq("status", "error").gte("at", isoAgo(DAY)),
-    db.from("alert_log").select("*").gte("sent_at", since).order("sent_at", { ascending: false }).limit(30),
+    db.from("alert_log").select("*").eq("resolved", false).gte("sent_at", since).order("sent_at", { ascending: false }).limit(100),
     db.from("feedback").select("*").eq("type", "bug").in("status", ["new", "in_progress"]).order("created_at", { ascending: false }).limit(50),
   ]);
   const items: Issue[] = [];
@@ -97,8 +98,10 @@ async function issues(db: Db) {
   for (const [k, g] of groups) {
     items.push({ kind: "ai", id: k, at: g.at, title: `AI ${k} ×${g.n} (24h)`, detail: g.msg ?? "", copy: copyText("ai", g.at, `AI errors ${k} ×${g.n} in 24h`, g.msg) });
   }
-  for (const a of (alerts.data ?? []) as { id: string; service: string; reason: string; sent_at: string }[]) {
-    items.push({ kind: "alert", id: a.id, at: a.sent_at, title: `Alert: ${a.service}`, detail: a.reason, copy: copyText("alert", a.sent_at, `Alert from ${a.service}`, a.reason) });
+  for (const a of (alerts.data ?? []) as { id: string; service: string; reason: string; sent_at: string; title?: string | null; status?: string | null; action?: string | null; context?: string | null; urgent?: boolean }[]) {
+    const title = `${a.urgent ? "🔴 " : ""}${a.title ?? "Alert"} · ${a.service}${a.status ? ` · ${a.status}` : ""}`;
+    const detail = [a.reason, a.action ? `→ ${a.action}` : "", a.context ? `context: ${a.context}` : ""].filter(Boolean).join("\n");
+    items.push({ kind: "alert", id: a.id, at: a.sent_at, title: title.slice(0, 160), detail, copy: copyText("alert", a.sent_at, title, detail) });
   }
   for (const f of (bugs.data ?? []) as { id: string; message: string; created_at: string; source: string; lesson_id: string | null }[]) {
     items.push({ kind: "bug", id: f.id, at: f.created_at, title: `${f.source === "ai_tester" ? "🤖 " : ""}Bug report: ${f.message}`.slice(0, 160), detail: f.lesson_id ? `lesson ${f.lesson_id}` : "", copy: copyText("bug report", f.created_at, f.message, { lesson_id: f.lesson_id, source: f.source }) });
@@ -109,8 +112,16 @@ async function issues(db: Db) {
 
 async function resolve(db: Db, kind: string, id: string) {
   if (kind === "app_error") await db.from("app_error").update({ resolved: true }).eq("id", id);
+  else if (kind === "alert") await db.from("alert_log").update({ resolved: true }).eq("id", id);
   else if (kind === "bug") await db.from("feedback").update({ status: "done" }).eq("id", id);
-  else throw new BadRequest("only app errors and bug reports can be resolved");
+  else throw new BadRequest("only alerts, app errors and bug reports can be resolved");
+  return { ok: true };
+}
+
+/** Clears system noise (alerts + app errors). Bug reports from people stay until handled one by one. */
+async function resolveAll(db: Db) {
+  await db.from("alert_log").update({ resolved: true }).eq("resolved", false);
+  await db.from("app_error").update({ resolved: true }).eq("resolved", false);
   return { ok: true };
 }
 

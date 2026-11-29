@@ -47,8 +47,26 @@ function outsideTelegram() {
 
 // ---- router -------------------------------------------------------------------------------------
 const routes = { home, learn, progress, board, settings, history, review, share, admin, "admin-issues": adminIssues, "admin-feedback": adminFeedback, "admin-users": adminUsers, "admin-user": adminUser };
+// Where "Back" goes from each screen. Telegram's Back button (and Android's hardware back) use this too,
+// so back never closes the app unless you're already on Home.
+const PARENT = { learn: "home", progress: "home", board: "home", settings: "home", history: "progress", review: "history",
+  share: "progress", admin: "home", "admin-issues": "admin", "admin-feedback": "admin", "admin-users": "admin", "admin-user": "admin-users" };
+function currentName() {
+  const name = (location.hash || "#/home").split("/")[1];
+  return routes[name] ? name : "home";
+}
+function goBack() {
+  try { tg?.HapticFeedback?.impactOccurred("light"); } catch (_) { /* optional */ }
+  location.hash = "#/" + (PARENT[currentName()] || "home");
+}
+function syncBack() {
+  const showIt = currentName() !== "home";
+  document.getElementById("back").hidden = !showIt;
+  try { showIt ? tg?.BackButton?.show() : tg?.BackButton?.hide(); } catch (_) { /* older clients */ }
+}
 async function route() {
   const [, name, arg] = (location.hash || "#/home").split("/");
+  syncBack();
   document.querySelectorAll(".tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === name || (name === "history" && a.dataset.tab === "progress")));
   try {
     await (routes[name] || home)(arg);
@@ -87,17 +105,36 @@ async function home() {
       h("div", { class: "stat" }, h("b", {}, "❄️ " + u.freezes), h("span", {}, "freezes"))),
     h("div", { class: "row", style: "margin-top:12px" },
       h("button", { class: "secondary", onclick: () => (location.hash = "#/history") }, "📜 History"),
-      h("button", { class: "secondary", onclick: () => (location.hash = "#/board") }, "🏆 League")));
+      h("button", { class: "secondary", onclick: () => (location.hash = "#/board") }, "🏆 League")),
+    !u.onboarded ? h("div", { class: "card" }, h("b", {}, "One more step"),
+      h("p", { class: "muted" }, "Pick your topics in Settings so your daily lesson and industry news can arrive each morning."),
+      h("button", { onclick: () => (location.hash = "#/settings") }, "⚙️ Pick my topics")) : null,
+    me.news ? newsCard(me.news) : null);
+}
+
+function newsCard(n) {
+  return h("div", { class: "card news" },
+    h("div", { class: "muted" }, "📰 Today in your field"),
+    h("div", { style: "font-weight:600;margin:4px 0" }, n.headline),
+    n.summary ? h("p", {}, n.summary) : null,
+    n.why ? h("p", { class: "muted" }, h("i", {}, "Why it matters: "), n.why) : null,
+    h("a", { href: n.url, onclick: (e) => { e.preventDefault(); try { tg.openLink(n.url); } catch (_) { window.open(n.url, "_blank", "noopener"); } } }, "Read the source →"));
 }
 
 // ---- Lesson player ----------------------------------------------------------------------------
 async function learn() {
   show(h("div", { class: "loading" }, "Picking your next lesson…"));
   const l = await api("next");
+  if (l.limitReached) {
+    return show(h("div", { class: "celebrate" }, h("div", { class: "big" }, "🌟"), h("h1", {}, "That's all for today!"),
+      h("p", {}, l.message || "We're out of questions for today. Come back tomorrow for more.")),
+      h("button", { class: "secondary", onclick: () => (location.hash = "#/progress") }, "📊 See my progress"),
+      h("button", { class: "secondary", style: "margin-top:8px", onclick: () => (location.hash = "#/home") }, "‹ Back home"));
+  }
   if (l.preparing) {
-    return show(h("div", { class: "card" }, h("h1", {}, "🧪 Preparing fresh lessons"),
-      h("p", {}, "You've finished everything available for your topics. New ones are being written and checked by two AIs — usually a few minutes."),
-      h("button", { class: "secondary", onclick: () => (location.hash = "#/home") }, "Back home")));
+    return show(h("div", { class: "card" }, h("h1", {}, "🧪 Out of questions — for now"),
+      h("p", {}, "You've finished every lesson we have for your topics. Fresh ones are being written and checked by two AIs — usually a few minutes. Come back here a little later for more, and the bot will message you when the next one is ready."),
+      h("button", { class: "secondary", onclick: () => (location.hash = "#/home") }, "‹ Back home")));
   }
   state.lesson = l;
   renderStep();
@@ -279,7 +316,12 @@ async function progress() {
     h("h2", {}, "Last 4 months"), h("div", { class: "heat" }, cells),
     h("div", { class: "row", style: "margin-top:14px" },
       h("button", { class: "secondary", onclick: () => (location.hash = "#/history") }, "📜 History"),
-      h("button", { onclick: () => (location.hash = "#/share") }, "📤 Share progress")));
+      h("button", { onclick: () => (location.hash = "#/share") }, "📤 Share progress")),
+    backHome());
+}
+
+function backHome(to = "home", label = "‹ Back home") {
+  return h("button", { class: "secondary", style: "margin-top:12px", onclick: () => (location.hash = "#/" + to) }, label);
 }
 
 // ---- Share card ------------------------------------------------------------------------------------
@@ -312,7 +354,8 @@ async function share() {
     h("p", { class: "muted" }, "Long-press the image to save it, then post it with the caption below."),
     h("div", { class: "card" }, caption),
     h("button", { onclick: async () => { try { await navigator.clipboard.writeText(caption); toast("Caption copied ✓"); } catch (_) { toast("Select and copy the caption"); } } }, "📋 Copy caption"),
-    h("button", { class: "secondary", style: "margin-top:8px", onclick: () => tg.openLink(`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(LANDING)}`) }, "in Share on LinkedIn"));
+    h("button", { class: "secondary", style: "margin-top:8px", onclick: () => tg.openLink(`https://www.linkedin.com/sharing/share-offsite/?url=${encodeURIComponent(LANDING)}`) }, "in Share on LinkedIn"),
+    backHome("progress", "‹ Back to progress"));
 }
 
 // ---- Admin (owner only — enforced on the server) ------------------------------------------------------
@@ -336,29 +379,35 @@ async function admin() {
     h("div", { class: "row", style: "margin-top:12px" },
       h("button", { onclick: () => (location.hash = "#/admin-issues") }, "🚨 Issues"),
       h("button", { class: "secondary", onclick: () => (location.hash = "#/admin-feedback") }, "💬 Feedback"),
-      h("button", { class: "secondary", onclick: () => (location.hash = "#/admin-users") }, "👥 Users")));
+      h("button", { class: "secondary", onclick: () => (location.hash = "#/admin-users") }, "👥 Users")),
+    backHome());
 }
 
 async function adminIssues() {
   show(h("div", { class: "loading" }, "Loading…"));
   const { items } = await api("admin_issues");
-  if (!items.length) return show(h("h1", {}, "Issues"), h("div", { class: "empty" }, "No open issues 🎉"));
-  show(h("h1", {}, "Issues"), h("p", { class: "muted" }, "Tap “Copy for Claude” and paste it into your Claude Code session to get it fixed."),
+  const back = backHome("admin", "‹ Back to admin");
+  if (!items.length) return show(h("h1", {}, "Issues"), h("div", { class: "empty" }, "No open issues 🎉"), back);
+  const resolvable = (k) => k === "app_error" || k === "bug" || k === "alert";
+  show(h("h1", {}, `Issues (${items.length})`),
+    h("p", { class: "muted" }, "All errors and alerts land here instead of your chat. 🔴 = urgent (also pinged in Telegram). Tap “Copy for Claude” and paste it into Claude Code to get it fixed."),
+    h("button", { class: "secondary", onclick: async () => { await api("admin_resolve_all"); toast("Cleared ✓"); adminIssues(); } }, "✓ Resolve all alerts & errors"),
     ...items.map((it) => h("div", { class: "card" },
       h("div", { class: "muted" }, `${it.kind} · ${String(it.at).replace("T", " ").slice(0, 16)} UTC`),
       h("div", { style: "font-weight:600;margin:4px 0" }, it.title),
-      it.detail ? h("div", { class: "muted", style: "word-break:break-word" }, String(it.detail).slice(0, 300)) : null,
+      it.detail ? h("div", { class: "muted", style: "word-break:break-word;white-space:pre-wrap" }, String(it.detail).slice(0, 400)) : null,
       h("div", { class: "row", style: "margin-top:8px" },
         h("button", { class: "secondary", onclick: async () => { try { await navigator.clipboard.writeText(it.copy); toast("Copied ✓"); } catch (_) { toast("Copy failed"); } } }, "📋 Copy for Claude"),
-        it.kind === "app_error" || it.kind === "bug"
+        resolvable(it.kind)
           ? h("button", { class: "secondary", onclick: async () => { await api("admin_resolve", { kind: it.kind, id: it.id }); toast("Resolved ✓"); adminIssues(); } }, "✓ Resolve")
-          : null))));
+          : null))),
+    back);
 }
 
 async function adminFeedback() {
   show(h("div", { class: "loading" }, "Loading…"));
   const { items } = await api("admin_feedback");
-  if (!items.length) return show(h("h1", {}, "Feedback"), h("div", { class: "empty" }, "No feedback yet."));
+  if (!items.length) return show(h("h1", {}, "Feedback"), h("div", { class: "empty" }, "No feedback yet."), backHome("admin", "‹ Back to admin"));
   const icon = { bug: "🐞", idea: "💡", praise: "❤️" };
   show(h("h1", {}, "Feedback"), ...items.map((f) => {
     const box = h("textarea", { rows: 2, placeholder: "Reply to this user…", style: "width:100%;margin-top:8px;border-radius:10px;padding:8px;background:var(--bg);color:var(--text);border:1px solid var(--bg2)" });
@@ -370,7 +419,7 @@ async function adminFeedback() {
         if (!box.value.trim()) return toast("Write a reply first");
         await api("admin_reply", { id: f.id, text: box.value.trim() }); toast("Sent ✓"); adminFeedback();
       } }, "Send reply")] : null);
-  }));
+  }), backHome("admin", "‹ Back to admin"));
 }
 
 async function adminUsers() {
@@ -380,7 +429,7 @@ async function adminUsers() {
     h("div", { class: "it", onclick: () => (location.hash = "#/admin-user/" + u.id) },
       h("div", {}, h("div", {}, u.name, u.nickname ? ` (${u.nickname})` : "", u.paused ? " · paused" : ""),
         h("div", { class: "muted" }, `${u.timezone} · joined ${String(u.joined).slice(0, 10)} · seen ${String(u.lastSeen || "").slice(0, 10)}`)),
-      h("b", {}, `🔥${u.streak} · ${u.xp}XP`)))));
+      h("b", {}, `🔥${u.streak} · ${u.xp}XP`)))), backHome("admin", "‹ Back to admin"));
 }
 
 async function adminUser(id) {
@@ -395,17 +444,17 @@ async function adminUser(id) {
     h("h2", {}, "Lessons"), h("div", { class: "list" }, d.history.map((x) =>
       h("div", { class: "it" }, h("span", {}, x.title), h("b", {}, x.date ? `${x.correct}/${x.total}` : "in progress")))),
     h("h2", {}, "Recent activity"), h("div", { class: "muted" }, d.events.map((e) => `${String(e.at).slice(5, 16)} ${e.name}`).join(" · ") || "—"),
-    h("button", { class: "secondary", style: "margin-top:12px", onclick: () => (location.hash = "#/admin-users") }, "◀ All users"));
+    h("button", { class: "secondary", style: "margin-top:12px", onclick: () => (location.hash = "#/admin-users") }, "‹ All users"));
 }
 
 async function history() {
   show(h("div", { class: "loading" }, "Loading…"));
   const { items } = await api("history");
-  if (!items.length) return show(h("h1", {}, "History"), h("div", { class: "empty" }, "No lessons yet — your first one is a tap away."));
+  if (!items.length) return show(h("h1", {}, "History"), h("div", { class: "empty" }, "No lessons yet — your first one is a tap away."), backHome("progress", "‹ Back to progress"));
   show(h("h1", {}, "History"), h("div", { class: "list" }, items.map((it) =>
     h("div", { class: "it", onclick: () => (location.hash = "#/review/" + it.ul) },
       h("div", {}, h("div", {}, it.title), h("div", { class: "muted" }, `${it.topic} · ${String(it.date).slice(0, 10)}${it.redo ? " · practice" : ""}`)),
-      h("b", {}, `${it.correct}/${it.total}`)))));
+      h("b", {}, `${it.correct}/${it.total}`)))), backHome("progress", "‹ Back to progress"));
 }
 
 async function review(ul) {
@@ -427,7 +476,7 @@ async function review(ul) {
         whyNot ? h("div", { class: "why" }, h("i", {}, "Why not yours: "), whyNot) : null,
         s.why ? h("div", { class: "why" }, "💡 ", s.why) : null)));
   }
-  parts.push(h("button", { class: "secondary", onclick: () => history() }, "◀ Back to history"));
+  parts.push(h("button", { class: "secondary", onclick: () => (location.hash = "#/history") }, "‹ Back to history"));
   show(...parts);
 }
 
@@ -440,7 +489,8 @@ async function board() {
     h("div", { class: "board" }, b.entries.map((e) => h("div", { class: "e" + (e.me ? " me" : "") },
       h("span", { class: "rk" }, e.rank), h("span", { class: "nm" }, e.name, e.me ? " (you)" : "", e.isAi ? h("span", { class: "ai" }, "AI rival") : null),
       h("b", {}, e.xp + " XP")))),
-    h("p", { class: "muted", style: "margin-top:12px" }, "🤖 AI rivals are practice companions that learn alongside you — they're clearly marked and never real people."));
+    h("p", { class: "muted", style: "margin-top:12px" }, "🤖 AI rivals are practice companions that learn alongside you — they're clearly marked and never real people."),
+    backHome());
 }
 
 // ---- Settings -------------------------------------------------------------------------------------
@@ -476,9 +526,11 @@ async function settings() {
     h("h2", {}, "Topics"), h("div", { class: "chips" }, chips),
     h("button", { style: "margin-top:12px", onclick: async () => {
       if (!sel.size) return toast("Pick at least one");
-      await api("topics", { fields: [...sel] }); toast("Topics saved ✓");
+      let timezone; try { timezone = Intl.DateTimeFormat().resolvedOptions().timeZone; } catch (_) { /* optional */ }
+      await api("topics", { fields: [...sel], timezone }); state.me = null; toast("Topics saved ✓");
     } }, "Save topics"),
-    h("p", { class: "muted", style: "margin-top:16px" }, "Feedback, bug reports and data deletion: use /feedback and /settings in the chat."));
+    h("p", { class: "muted", style: "margin-top:16px" }, "Feedback, bug reports and data deletion: use /feedback and /settings in the chat."),
+    backHome());
 }
 
 // ---- boot ------------------------------------------------------------------------------------------
@@ -486,6 +538,9 @@ async function settings() {
   if (!tg || !tg.initData) return outsideTelegram();
   tg.ready(); tg.expand();
   try { tg.setHeaderColor?.("bg_color"); } catch (_) { /* older clients */ }
+  try { tg.disableVerticalSwipes?.(); } catch (_) { /* older clients: swipe-down could close the app */ }
+  try { tg.BackButton.onClick(goBack); } catch (_) { /* older clients */ }
+  document.getElementById("back").addEventListener("click", goBack);
   const start = tg.initDataUnsafe?.start_param;
   if (start === "learn" && !location.hash) location.hash = "#/learn";
   route();

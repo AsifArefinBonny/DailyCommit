@@ -5,7 +5,8 @@ import { redactSecrets } from "../redact.ts";
 import { verifyInitData, type WebAppUser } from "../webapp_auth.ts";
 import { answersMatch } from "../lesson/grade.ts";
 import type { StepRow } from "../bot/render.ts";
-import { pickLesson } from "../bot/serve.ts";
+import { newsFor } from "../news/serve.ts";
+import { DAILY_LESSON_CAP, limitReachedText, pickLesson } from "../bot/serve.ts";
 import { updateReview } from "../bot/session.ts";
 import { validTimezone } from "../bot/onboarding.ts";
 import { type AppUser, ensureUser, logEvent } from "../bot/users.ts";
@@ -29,7 +30,6 @@ class HttpError extends Error {
 const MAX_BODY = 8_000;
 const MINI_PER_MIN = 60;
 const ADMIN_MAX_AGE_SEC = 6 * 3600;
-export const LESSONS_PER_DAY_CAP = 20;
 
 export async function handleMiniApp(req: Request, deps: MiniAppDeps): Promise<Response> {
   const origin = req.headers.get("origin");
@@ -100,7 +100,7 @@ async function route(db: Db, user: AppUser, b: Record<string, unknown>): Promise
     case "answer": return answer(db, user, String(b.ul ?? ""), Number(b.idx), b.answer);
     case "finish": return finish(db, user, String(b.ul ?? ""));
     case "settings": return settings(db, user, b.patch);
-    case "topics": return topics(db, user, b.fields);
+    case "topics": return topics(db, user, b.fields, b.timezone);
     case "leaderboard": return leaderboard(db, user);
     default: throw new HttpError(400, "unknown op");
   }
@@ -115,7 +115,9 @@ async function me(db: Db, u: AppUser) {
   const today = localDate(u.timezone);
   const { data: act } = await db.from("daily_activity").select("lessons_completed").eq("user_id", u.id).eq("activity_date", today).maybeSingle();
   const x = u as AppUser & { nickname?: string; show_on_leaderboard?: boolean; streak_freezes?: number };
+  const news = await newsFor(db, u.id).catch(() => null);
   return {
+    news,
     user: {
       name: u.display_name ?? "there", nickname: x.nickname ?? null, streak: u.current_streak ?? 0, longest: u.longest_streak ?? 0,
       xp: u.xp ?? 0, freezes: x.streak_freezes ?? 0, timezone: u.timezone, deliveryTime: String(u.delivery_time ?? "09:00").slice(0, 5),
@@ -196,8 +198,8 @@ async function next(db: Db, u: AppUser) {
   let ulId = p.kind === "resume" ? p.userLessonId : null;
   if (!ulId) {
     const day = new Date().toISOString().slice(0, 10);
-    const { data: ok } = await db.rpc("rate_hit", { p_key: `lessons:${u.id}:${day}`, p_max: LESSONS_PER_DAY_CAP });
-    if (ok === false) throw new HttpError(429, `You've done ${LESSONS_PER_DAY_CAP} lessons today — amazing! Come back tomorrow for more.`);
+    const { data: ok } = await db.rpc("rate_hit", { p_key: `lessons:${u.id}:${day}`, p_max: DAILY_LESSON_CAP });
+    if (ok === false) return { limitReached: true, cap: DAILY_LESSON_CAP, message: limitReachedText() };
     const { data } = await db.from("user_lesson").insert({ user_id: u.id, lesson_id: p.lessonId, channel: "miniapp", current_idx: 0 })
       .select("*").single();
     ulId = (data as UL).id;
@@ -313,7 +315,7 @@ async function settings(db: Db, u: AppUser, patch: unknown) {
   return { ok: true };
 }
 
-async function topics(db: Db, u: AppUser, fields: unknown) {
+async function topics(db: Db, u: AppUser, fields: unknown, timezone?: unknown) {
   const valid = new Set(CATALOG.map((f) => f.slug));
   if (!Array.isArray(fields) || fields.length === 0 || fields.length > 10 || !fields.every((f) => valid.has(String(f)))) {
     throw new HttpError(400, "invalid fields");
@@ -322,6 +324,13 @@ async function topics(db: Db, u: AppUser, fields: unknown) {
   const ids = ((data ?? []) as { id: string }[]).map((t) => t.id);
   await db.from("user_topic").delete().eq("user_id", u.id);
   if (ids.length) await db.from("user_topic").insert(ids.map((topic_id) => ({ user_id: u.id, topic_id })));
+  if (!u.onboarded_at) {
+    // Picking topics in the app completes setup (otherwise the daily lesson + news are never delivered).
+    const patch: Record<string, unknown> = { onboarded_at: new Date().toISOString() };
+    if (SETTINGS.timezone(timezone)) patch.timezone = timezone;
+    await db.from("app_user").update(patch).eq("id", u.id);
+    await logEvent(db, u.id, "onboarded", { channel: "miniapp" });
+  }
   return { ok: true, topics: ids.length };
 }
 

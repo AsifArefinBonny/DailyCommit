@@ -177,3 +177,44 @@ Deno.test("miniapp: leaderboard mixes real users and labelled AI rivals; marks m
   assertEquals(me.xp, 50);
   assert(r.json.entries.filter((e: { isAi: boolean }) => e.isAi).every((e: { name: string }) => e.name.includes("(AI)")));
 });
+
+// ---- onboarding via the Mini App & news on Home ---------------------------------------------
+Deno.test("miniapp: saving topics completes setup for a new user and sets their time zone", async () => {
+  const db = world();
+  const eve = db.rows("app_user").find((u) => u.id === "u2")!;
+  eve.onboarded_at = null;
+  const r = await call(db, { op: "topics", fields: ["qa"], timezone: "Asia/Dhaka" }, { id: 5002 });
+  assertEquals(r.status, 200);
+  assert(eve.onboarded_at, "onboarded so the daily lesson + news get delivered");
+  assertEquals(eve.timezone, "Asia/Dhaka");
+});
+Deno.test("miniapp: saving topics later never changes an onboarded user's time zone", async () => {
+  const db = world();
+  await call(db, { op: "topics", fields: ["qa"], timezone: "Europe/Paris" });
+  assertEquals(db.rows("app_user").find((u) => u.id === "u1")!.timezone, "Asia/Dhaka");
+});
+Deno.test("miniapp: a bogus time zone is ignored, setup still completes", async () => {
+  const db = world();
+  const eve = db.rows("app_user").find((u) => u.id === "u2")!;
+  eve.onboarded_at = null;
+  await call(db, { op: "topics", fields: ["qa"], timezone: "Mars/Olympus" }, { id: 5002 });
+  assert(eve.onboarded_at);
+  assertEquals(eve.timezone, "UTC");
+});
+Deno.test("miniapp: me includes today's news for my fields", async () => {
+  const db = world();
+  const day = new Date().toISOString().slice(0, 10);
+  db.rows("daily_news").push({ id: "n1", field: "qa", day, news_item_id: "i1", headline: "Playwright 2.0 ships", summary: "S", why_it_matters: "W", status: "approved" });
+  db.rows("news_item").push({ id: "i1", url: "https://example.org/a" });
+  const r = await call(db, { op: "me" });
+  assertEquals(r.json.news.headline, "Playwright 2.0 ships");
+  assertEquals(r.json.news.url, "https://example.org/a");
+});
+Deno.test("miniapp: me has no news when the user switched it off", async () => {
+  const db = world();
+  db.rows("app_user").find((u) => u.id === "u1")!.news_enabled = false;
+  const day = new Date().toISOString().slice(0, 10);
+  db.rows("daily_news").push({ id: "n1", field: "qa", day, news_item_id: "i1", headline: "H", status: "approved" });
+  db.rows("news_item").push({ id: "i1", url: "https://example.org/a" });
+  assertEquals((await call(db, { op: "me" })).json.news, null);
+});

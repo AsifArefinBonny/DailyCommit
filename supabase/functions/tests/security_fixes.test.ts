@@ -52,11 +52,18 @@ Deno.test("I3: the Mini App API rate-limits a single user (60/min)", async () =>
   for (let i = 0; i < 65; i++) if ((await call(db, { op: "me" }, init)).status === 429) limited++;
   assertEquals(limited, 5);
 });
-Deno.test("I3: lessons per user per day are capped generously", async () => {
+Deno.test("I3: lessons per user per day are capped generously (50) with a friendly 'come back later'", async () => {
   const db = world();
-  for (let i = 0; i < 20; i++) db.rpcHandlers.rate_hit({ p_key: `lessons:u1:${new Date().toISOString().slice(0, 10)}`, p_max: 20 });
+  const key = `lessons:u1:${new Date().toISOString().slice(0, 10)}`;
+  for (let i = 0; i < 49; i++) db.rpcHandlers.rate_hit({ p_key: key, p_max: 50 });
+  assert((await call(db, { op: "next" })).json.ul, "50th lesson still allowed");
+  db.rows("user_lesson").forEach((r) => (r.completed_at = new Date().toISOString()));
+  db.rows("lesson").push({ id: "L2", topic_id: "t1", title: "T2", level: "intermediate", status: "approved", created_at: "2026-01-02" });
+  db.rows("lesson_step").push({ id: "s2", lesson_id: "L2", idx: 0, widget: "mcq", content: { prompt: "?", options: ["a", "b"] }, answer: 0, why: "w", option_whys: ["", "x"] });
   const r = await call(db, { op: "next" });
-  assertEquals(r.status, 429);
+  assertEquals(r.status, 200);
+  assertEquals(r.json.limitReached, true);
+  assertStringIncludes(r.json.message, "out of questions");
 });
 Deno.test("admin ops need a fresh sign-in (<= 6h)", async () => {
   Deno.env.set("OWNER_TELEGRAM_ID", "5001");

@@ -348,6 +348,51 @@ Deno.test("router: a 404 retired model doesn't count against the provider; next 
   assertEquals(alerts, 1, "owner told the model id is stale");
 });
 
+Deno.test("router: a model failing 3 times in a row rests until 00:00 UTC", async () => {
+  const two: ProviderDef = { ...P1, models: [
+    { id: "flaky", roles: ["writer"], family: "llama" },
+    { id: "alive", roles: ["writer"], family: "gpt-oss" },
+  ] };
+  const db = budgetDb({ ai_model: [{ provider: "groq", model_id: "flaky", status: "active", source: "config", disabled_until: null, fail_streak: 2 }] });
+  const now = new Date("2026-11-29T10:00:00Z");
+  const r = await callAI(asDb(db), base, {
+    providers: [two], sleep: noSleep, now: () => now,
+    complete: complete((_p, m) => m === "flaky" ? ERR("invalid_output") : OK()),
+  });
+  assert(r.ok && r.model === "alive");
+  const row = db.rows("ai_model").find((x) => x.model_id === "flaky")!;
+  assertEquals(row.fail_streak, 3);
+  assertEquals(row.disabled_until, "2026-11-30T00:00:00.000Z");
+});
+Deno.test("router: first model failure is a short backoff and counts the streak", async () => {
+  const two: ProviderDef = { ...P1, models: [
+    { id: "flaky", roles: ["writer"], family: "llama" },
+    { id: "alive", roles: ["writer"], family: "gpt-oss" },
+  ] };
+  const db = budgetDb();
+  const now = new Date("2026-11-29T10:00:00Z");
+  await callAI(asDb(db), base, {
+    providers: [two], sleep: noSleep, now: () => now,
+    complete: complete((_p, m) => m === "flaky" ? ERR("invalid_output") : OK()),
+  });
+  const row = db.rows("ai_model").find((x) => x.model_id === "flaky")!;
+  assertEquals(row.fail_streak, 1);
+  assertEquals(row.disabled_until, "2026-11-29T10:10:00.000Z");
+});
+Deno.test("router: success resets a model's failure streak", async () => {
+  const db = budgetDb({ ai_model: [{ provider: "groq", model_id: P1.models[0].id, status: "active", source: "config", disabled_until: null, fail_streak: 2 }] });
+  const r = await callAI(asDb(db), base, { providers: [P1], sleep: noSleep, complete: complete(() => OK()) });
+  assert(r.ok);
+  assertEquals(db.rows("ai_model")[0].fail_streak, 0);
+});
+Deno.test("router: skipModels are never used, even if discovered", async () => {
+  const p: ProviderDef = { ...P1, skipModels: ["bad:free"], models: [{ id: "good", roles: ["writer"], family: "llama" }] };
+  const db = budgetDb({ ai_model: [{ provider: "groq", model_id: "bad:free", status: "active", source: "discovered", roles: ["writer"], family: "gemma", disabled_until: null }] });
+  const used: string[] = [];
+  await callAI(asDb(db), base, { providers: [p], sleep: noSleep, complete: complete((_p, m) => (used.push(m), ERR("timeout"))) });
+  assert(!used.includes("bad:free"));
+});
+
 // ---- deadlines and per-provider request extras ------------------------------------
 Deno.test("client: provider and model extraBody are merged into the request", async () => {
   let body: Record<string, unknown> = {};

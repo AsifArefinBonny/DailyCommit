@@ -30,7 +30,7 @@ function world() {
     app_error: [{ id: "e1", at: now, source: "bot", message: "telegram down", context: { kind: "button" }, user_id: "u2", resolved: false }],
     job_run: [{ id: "j1", job: "news-fetch", status: "error", started_at: now, detail: { error: "feed 500" } }],
     ai_call_log: [{ id: "c1", at: now, provider: "gemini", model: "g", status: "error", error_class: "timeout", error_message: "no response" }],
-    alert_log: [{ id: "a1", service: "openrouter", reason: "quota", sent_at: now }],
+    alert_log: [{ id: "a1", service: "openrouter", reason: "quota", sent_at: now, resolved: false, title: "AI provider paused for today", status: "HTTP 429", action: "skipping openrouter until 00:00 UTC" }],
     feedback: [
       { id: "f1", user_id: "u2", type: "bug", message: "Next button froze", status: "new", source: "user", created_at: now },
       { id: "f2", user_id: null, type: "idea", message: "Add dark diagrams", status: "new", source: "ai_tester", created_at: now },
@@ -53,7 +53,7 @@ async function call(db: FakeDb, body: unknown, id = OWNER, bot = new FakeBot()) 
 }
 
 Deno.test("admin: every admin op is forbidden to non-owners", async () => {
-  for (const op of ["admin_overview", "admin_issues", "admin_feedback", "admin_users", "admin_user", "admin_reply", "admin_resolve"]) {
+  for (const op of ["admin_overview", "admin_issues", "admin_feedback", "admin_users", "admin_user", "admin_reply", "admin_resolve", "admin_resolve_all"]) {
     assertEquals((await call(world(), { op }, 5002)).status, 403, op);
   }
 });
@@ -80,6 +80,23 @@ Deno.test("admin: resolving an app_error hides it from open issues", async () =>
   await call(db, { op: "admin_resolve", kind: "app_error", id: "e1" });
   const r = await call(db, { op: "admin_issues" });
   assertFalse(r.json.items.some((i: { kind: string; id: string }) => i.kind === "app_error" && i.id === "e1"));
+});
+Deno.test("admin: alerts show title, reason and action, and can be resolved", async () => {
+  const db = world();
+  const a = (await call(db, { op: "admin_issues" })).json.items.find((i: { kind: string }) => i.kind === "alert");
+  assertStringIncludes(a.title, "AI provider paused for today");
+  assertStringIncludes(a.detail, "skipping openrouter");
+  await call(db, { op: "admin_resolve", kind: "alert", id: "a1" });
+  const r = await call(db, { op: "admin_issues" });
+  assertFalse(r.json.items.some((i: { kind: string }) => i.kind === "alert"));
+});
+Deno.test("admin: resolve all clears alerts and app errors but keeps people's bug reports", async () => {
+  const db = world();
+  assertEquals((await call(db, { op: "admin_resolve_all" })).status, 200);
+  const kinds = new Set((await call(db, { op: "admin_issues" })).json.items.map((i: { kind: string }) => i.kind));
+  assertFalse(kinds.has("alert"));
+  assertFalse(kinds.has("app_error"));
+  assert(kinds.has("bug"));
 });
 Deno.test("admin: feedback inbox tags AI-tester feedback separately", async () => {
   const r = await call(world(), { op: "admin_feedback" });

@@ -2,7 +2,7 @@ import type { Db } from "../db.ts";
 import { type ModelDef, PROVIDERS, type ProviderDef, type Role } from "../config/providers.ts";
 import { getOptionalEnv } from "../env.ts";
 import type { ErrorClass } from "../errors.ts";
-import { type Alert, notifyOwner } from "../alert.ts";
+import { type Alert, type AlertOutcome, notifyOwner } from "../alert.ts";
 import { log } from "../log.ts";
 import { envSecrets, redactSecrets } from "../redact.ts";
 import { type ChatMessage, chatCompletion, type CompletionOpts, type CompletionResult } from "./client.ts";
@@ -36,7 +36,7 @@ export interface RouterDeps {
   providers?: ProviderDef[];
   now?: () => Date;
   sleep?: (ms: number) => Promise<void>;
-  notify?: (db: Db, a: Alert) => Promise<"sent" | "deduped" | "failed">;
+  notify?: (db: Db, a: Alert) => Promise<AlertOutcome>;
 }
 
 const MAX_ATTEMPTS = 4;
@@ -48,6 +48,8 @@ const RATE_LIMIT_BACKOFF_MS = 3 * 60_000;
 const MODEL_TROUBLE_BACKOFF_MS = 10 * 60_000;
 const MAX_INLINE_WAIT_SEC = 10;
 const DISABLE_AFTER_FAILURES = 3;
+/** A model that fails this many calls in a row rests until 00:00 UTC instead of retrying every few minutes. */
+const MODEL_REST_AFTER_FAILURES = 3;
 
 interface ModelRow {
   provider: string;
@@ -57,6 +59,7 @@ interface ModelRow {
   source: "config" | "discovered";
   status: "active" | "retired";
   disabled_until: string | null;
+  fail_streak?: number | null;
 }
 interface Candidate {
   p: ProviderDef;
@@ -125,16 +128,17 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
   const candidates: Candidate[] = [];
   for (const p of providers) {
     if (!getOptionalEnv(p.apiKeyEnv)) continue;
+    const skip = new Set(p.skipModels ?? []);
     if (req.excludeProviders?.includes(p.id)) continue;
     const st = states.get(p.id);
     if (st?.disabled_until && st.disabled_until > nowIso) continue;
     if (nearMinuteLimit(p)) continue;
     const configIds = new Set(p.models.map((m) => m.id));
     for (const m of p.models) {
-      if (m.roles.includes(req.role) && modelOk(p.id, m.id)) candidates.push({ p, m, discovered: false });
+      if (!skip.has(m.id) && m.roles.includes(req.role) && modelOk(p.id, m.id)) candidates.push({ p, m, discovered: false });
     }
     for (const r of models.values()) {
-      if (r.provider !== p.id || r.source !== "discovered" || configIds.has(r.model_id)) continue;
+      if (r.provider !== p.id || r.source !== "discovered" || configIds.has(r.model_id) || skip.has(r.model_id)) continue;
       if (!(r.roles ?? []).includes(req.role) || !modelOk(p.id, r.model_id)) continue;
       candidates.push({ p, m: { id: r.model_id, roles: r.roles as Role[], family: r.family ?? "unknown" }, discovered: true });
     }
@@ -192,6 +196,9 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
     }
 
     if (r.ok) {
+      if ((models.get(`${c.p.id}|${c.m.id}`)?.fail_streak ?? 0) > 0) {
+        await db.from("ai_model").update({ fail_streak: 0 }).eq("provider", c.p.id).eq("model_id", c.m.id);
+      }
       await db.from("ai_provider_state").upsert(
         { provider: c.p.id, consecutive_failures: 0, last_error_class: null },
         { onConflict: "provider" },
@@ -219,9 +226,12 @@ export async function callAI(db: Db, req: AiRequest, deps: RouterDeps = {}): Pro
     }
     if (r.cls === "rate_limited" || r.cls === "model_unavailable" || r.cls === "invalid_output" || r.cls === "timeout") {
       // model-level trouble (busy, overloaded, empty reply): back this model off and try the next one
+      // ...and if it keeps failing, rest it for the day so it stops burning budget.
+      const streak = (models.get(`${c.p.id}|${c.m.id}`)?.fail_streak ?? 0) + 1;
       const backoff = r.cls === "rate_limited" ? RATE_LIMIT_BACKOFF_MS : MODEL_TROUBLE_BACKOFF_MS;
+      const until = streak >= MODEL_REST_AFTER_FAILURES ? endOfUtcDay(now()) : new Date(now().getTime() + backoff).toISOString();
       await db.from("ai_model").upsert(
-        { provider: c.p.id, model_id: c.m.id, disabled_until: new Date(now().getTime() + backoff).toISOString(),
+        { provider: c.p.id, model_id: c.m.id, disabled_until: until, fail_streak: streak,
           last_error_class: r.cls,
           ...(models.has(`${c.p.id}|${c.m.id}`) ? {} : { family: c.m.family, roles: c.m.roles, source: c.discovered ? "discovered" : "config", status: "active" }) },
         { onConflict: "provider,model_id" },
