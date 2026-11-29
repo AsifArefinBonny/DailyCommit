@@ -94,6 +94,34 @@ Deno.test("client: 400 about response_format retries once without it", async () 
   assert(r.ok);
   assertEquals(calls, 2);
 });
+Deno.test("client: 400 'thinking not supported' retries once without reasoning fields", async () => {
+  const P: ProviderDef = { ...P1, extraBody: { reasoning_effort: "low" } };
+  const bodies: Record<string, unknown>[] = [];
+  const r = await chatCompletion(P, "gemma-4-31b-it", [{ role: "user", content: "x" }],
+    { extraBody: { reasoning: { effort: "low" } } }, (_u, init) => {
+      const b = JSON.parse(String(init?.body));
+      bodies.push(b);
+      return Promise.resolve(
+        b.reasoning_effort || b.reasoning
+          ? new Response('[{"error":{"code":400,"message":"Thinking level is not supported for this model."}}]', { status: 400 })
+          : okBody("{}"),
+      );
+    });
+  assert(r.ok);
+  assertEquals(bodies.length, 2);
+  assertEquals(bodies[1].reasoning_effort, undefined);
+  assertEquals(bodies[1].reasoning, undefined);
+});
+Deno.test("client: unrelated 400 does not retry", async () => {
+  let calls = 0;
+  const P: ProviderDef = { ...P1, extraBody: { reasoning_effort: "low" } };
+  const r = await chatCompletion(P, "m", [], {}, () => {
+    calls++;
+    return Promise.resolve(new Response('{"error":{"message":"bad request: messages empty"}}', { status: 400 }));
+  });
+  assert(!r.ok);
+  assertEquals(calls, 1);
+});
 Deno.test("client: 429 classified with retry-after", async () => {
   const r = await chatCompletion(P1, "m-llama", [], {}, () =>
     Promise.resolve(new Response('{"error":{"message":"slow down","metadata":{"retry_after":3}}}', { status: 429 })));

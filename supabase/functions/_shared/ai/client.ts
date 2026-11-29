@@ -19,6 +19,12 @@ export interface CompletionOpts {
   extraBody?: Record<string, unknown>;
 }
 
+const REASONING_KEYS = ["reasoning_effort", "reasoning", "thinking", "thinking_config"];
+
+function isReasoningRejected(r: CompletionResult): boolean {
+  return !r.ok && r.httpStatus === 400 && /thinking|reasoning/i.test(r.reason);
+}
+
 /** One OpenAI-compatible /chat/completions call. Never throws. */
 export async function chatCompletion(
   p: ProviderDef,
@@ -33,7 +39,7 @@ export async function chatCompletion(
   const baseUrl = resolveBaseUrl(p, getOptionalEnv);
   if (!baseUrl) return { ok: false, cls: "auth", reason: `base URL env missing for ${p.id}`, latencyMs: 0 };
 
-  const attempt = async (withJson: boolean): Promise<CompletionResult> => {
+  const attempt = async (withJson: boolean, withReasoning = true): Promise<CompletionResult> => {
     const ctrl = new AbortController();
     const timer = setTimeout(() => ctrl.abort(), opts.timeoutMs ?? 35_000);
     try {
@@ -41,15 +47,7 @@ export async function chatCompletion(
         method: "POST",
         signal: ctrl.signal,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}`, ...p.extraHeaders },
-        body: JSON.stringify({
-          model,
-          messages,
-          temperature: opts.temperature ?? 0.4,
-          max_tokens: opts.maxTokens ?? 4000,
-          ...p.extraBody,
-          ...opts.extraBody,
-          ...(withJson ? { response_format: { type: "json_object" } } : {}),
-        }),
+        body: JSON.stringify(buildBody(withJson, withReasoning)),
       });
       const body = await res.text();
       if (!res.ok) {
@@ -86,10 +84,28 @@ export async function chatCompletion(
     }
   };
 
+  const buildBody = (withJson: boolean, withReasoning: boolean): Record<string, unknown> => {
+    const b: Record<string, unknown> = {
+      model,
+      messages,
+      temperature: opts.temperature ?? 0.4,
+      max_tokens: opts.maxTokens ?? 4000,
+      ...p.extraBody,
+      ...opts.extraBody,
+      ...(withJson ? { response_format: { type: "json_object" } } : {}),
+    };
+    if (!withReasoning) for (const k of REASONING_KEYS) delete b[k];
+    return b;
+  };
+
   const useJson = !!opts.json && p.supportsJsonMode;
-  const first = await attempt(useJson);
-  if (!first.ok && useJson && first.httpStatus === 400 && /response_format/i.test(first.reason)) {
-    return attempt(false);
+  let r = await attempt(useJson);
+  if (!r.ok && useJson && r.httpStatus === 400 && /response_format/i.test(r.reason)) {
+    r = await attempt(false);
+    if (r.ok || !isReasoningRejected(r)) return r;
+    return attempt(false, false);
   }
-  return first;
+  // Some models behind a provider (e.g. Gemma on Gemini) reject the provider-wide reasoning setting.
+  if (isReasoningRejected(r)) return attempt(useJson, false);
+  return r;
 }
