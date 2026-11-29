@@ -1,6 +1,8 @@
 import type { Db } from "../db.ts";
 import { answersMatch } from "../lesson/grade.ts";
 import { line, MILESTONES } from "./copy.ts";
+import { rateLesson } from "../lesson/rating.ts";
+import { getOptionalEnv } from "../env.ts";
 import { DAILY_LESSON_CAP, limitReachedText, pickLesson } from "./serve.ts";
 import { MINIAPP_URL } from "./setup.ts";
 
@@ -174,13 +176,28 @@ export async function finish(ctx: Ctx, user: AppUser, ulId: string) {
   const next = await newToken(ctx.db, user.id, "lesson_start", {});
   const prog = await newToken(ctx.db, user.id, "progress", {});
   const fb = await newToken(ctx.db, user.id, "feedback_menu", { ul: ulId });
+  const rate = await newToken(ctx.db, user.id, "rate", { ul: ulId });
+  lines.push("", "<i>Was this lesson useful?</i>");
   await show(ctx, lines.join("\n"), {
     inline_keyboard: [
+      row({ text: "👍 Useful", callback_data: cb(rate, "up") }, { text: "👎 Not useful", callback_data: cb(rate, "down") }),
       row({ text: "▶ Next lesson", callback_data: cb(next) }),
       row({ text: "📊 Progress", callback_data: cb(prog) }, { text: "💬 Feedback", callback_data: cb(fb) }),
       [{ text: "✨ Open the app", web_app: { url: MINIAPP_URL } } as unknown as { text: string; callback_data: string }],
     ],
   });
+}
+
+export async function onRate(ctx: Ctx, user: AppUser, ulId: string, arg?: string) {
+  if (arg !== "up" && arg !== "down") return;
+  const { data } = await ctx.db.from("user_lesson").select("lesson_id, user_id").eq("id", ulId).maybeSingle();
+  const ul = data as { lesson_id: string; user_id: string } | null;
+  if (!ul || ul.user_id !== user.id) return;
+  const isOwner = String(user.telegram_user_id) === (getOptionalEnv("OWNER_TELEGRAM_ID") ?? "");
+  const r = await rateLesson(ctx.db, user.id, ul.lesson_id, arg === "up", { isOwner });
+  await ctx.bot.send(ctx.chatId, arg === "up"
+    ? "🙏 Thanks — glad it helped!"
+    : `🙏 Thanks for the honest rating.${r.hidden ? " I've taken that lesson out and will write a better one." : " It helps me pick better lessons."} Tell me what was off with /feedback.`);
 }
 
 /** Tiny SM-2-style schedule per concept: right → longer gap, wrong → see it again tomorrow. */

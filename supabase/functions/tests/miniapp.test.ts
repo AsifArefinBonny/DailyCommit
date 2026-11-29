@@ -257,3 +257,38 @@ Deno.test("miniapp: a ready custom lesson is served before regular topic lessons
   const r = await call(db, { op: "next" });
   assertEquals(r.json.title, "Kafka groups");
 });
+
+// ---- 👍/👎 lesson ratings ----------------------------------------------------------------------
+Deno.test("miniapp: rate records my vote for a lesson I took (by user-lesson id)", async () => {
+  const db = world();
+  const ul = (await call(db, { op: "next" })).json.ul;
+  const r = await call(db, { op: "rate", ul, useful: true });
+  assertEquals(r.status, 200);
+  const row = db.rows("lesson_rating")[0];
+  assertEquals(row.lesson_id, "L1");
+  assertEquals(row.useful, true);
+});
+Deno.test("miniapp: I can't rate someone else's lesson session", async () => {
+  const db = world();
+  const r = await call(db, { op: "rate", ul: "ul-eve", useful: false });
+  assert(r.status >= 400);
+  assertEquals(db.rows("lesson_rating").length, 0);
+});
+Deno.test("miniapp: rate needs a true/false vote", async () => {
+  const db = world();
+  const ul = (await call(db, { op: "next" })).json.ul;
+  assertEquals((await call(db, { op: "rate", ul, useful: "yes" })).status, 400);
+});
+Deno.test("miniapp: fresh What's-new lessons come before regular ones; stale (> 7 days) ones are never served", async () => {
+  const db = world();
+  db.rows("topic").push({ id: "t-wn", slug: "whats-new-qa", name: "What's New in QA", field: "qa", source: "news", status: "active" });
+  db.rows("user_topic").push({ user_id: "u1", topic_id: "t-wn" });
+  const old = new Date(Date.now() - 9 * 86_400_000).toISOString();
+  db.rows("lesson").push({ id: "LS", topic_id: "t-wn", title: "Old news", level: "intermediate", status: "approved", created_at: old });
+  db.rows("lesson_step").push({ id: "ss", lesson_id: "LS", idx: 0, widget: "read", content: { text: "old" }, answer: null, why: null });
+  db.rows("lesson").push({ id: "LF", topic_id: "t-wn", title: "Fresh news", level: "intermediate", status: "approved", created_at: new Date().toISOString() });
+  db.rows("lesson_step").push({ id: "sf", lesson_id: "LF", idx: 0, widget: "read", content: { text: "fresh" }, answer: null, why: null });
+  assertEquals((await call(db, { op: "next" })).json.title, "Fresh news");
+  db.rows("user_lesson").forEach((r) => (r.completed_at = new Date().toISOString()));
+  assertEquals((await call(db, { op: "next" })).json.title, "Idempotency", "then regular lessons; stale news skipped");
+});

@@ -39,10 +39,27 @@ Deno.test("schema: minimum 3 steps (read + 2 interactive) accepted", () => {
 Deno.test("schema: first step must be read", () => assertFalse(bad((l) => l.steps.reverse())));
 Deno.test("schema: 6 steps rejected", () => assertFalse(bad((l) => l.steps.push(l.steps[1]))));
 Deno.test("schema: 2 steps rejected", () => assertFalse(bad((l) => (l.steps = l.steps.slice(0, 2)))));
-Deno.test("schema: read over 60 words rejected", () =>
-  assertFalse(bad((l) => (l.steps[0].text = Array(61).fill("word").join(" ")))));
-Deno.test("schema: read of exactly 60 words accepted", () =>
-  assert(bad((l) => (l.steps[0].text = Array(60).fill("word").join(" ")))));
+Deno.test("schema: read over 130 words rejected", () =>
+  assertFalse(bad((l) => (l.steps[0].text = Array(131).fill("word").join(" ")))));
+Deno.test("schema: read of exactly 130 words accepted", () =>
+  assert(bad((l) => (l.steps[0].text = Array(130).fill("word").join(" ")))));
+Deno.test("schema: a thin first read step (< 45 words) is rejected — teach before testing", () =>
+  assertFalse(bad((l) => (l.steps[0].text = Array(30).fill("word").join(" ")))));
+Deno.test("review schema: usefulness required; unsupported/outdated default to empty", () => {
+  assertFalse(ReviewResultSchema.safeParse({ answers: [], factual_errors: [], clarity: 4, too_long: false, notes: "" }).success);
+  const r = ReviewResultSchema.parse({ answers: [], factual_errors: [], clarity: 4, usefulness: "5", too_long: false, notes: "" });
+  assertEquals(r.usefulness, 5);
+  assertEquals(r.unsupported_questions, []);
+  assertEquals(r.outdated, []);
+});
+Deno.test("prompts: writer requires a rich read step and states today's date for freshness", () => {
+  const sys = writerPrompt({ ...wIn, today: "2026-11-29" }).map((m) => m.content).join("\n");
+  for (const s of ["60-120 words", "every fact a question needs", "Today is 2026-11-29", "deprecated", "version"]) assertStringIncludes(sys, s);
+});
+Deno.test("prompts: reviewer checks unsupported questions, outdated content and usefulness", () => {
+  const sys = reviewerPrompt(LessonDraftSchema.parse(valid), "2026-11-29")[0].content;
+  for (const s of ["unsupported_questions", "outdated", "usefulness", "Today is 2026-11-29"]) assertStringIncludes(sys, s);
+});
 Deno.test("schema: URL anywhere rejected", () =>
   assertFalse(bad((l) => (l.steps[1].why = "see https://example.com"))));
 Deno.test("schema: http URL in title rejected", () =>
@@ -94,12 +111,12 @@ Deno.test("schema: interactiveSteps excludes read steps", () => {
 // ---- review schema -----------------------------------------------------------------
 Deno.test("review schema: valid review parses", () => {
   assert(ReviewResultSchema.safeParse({
-    answers: [0, true, ["a", "b"], 0], factual_errors: [], clarity: 4, too_long: false, notes: "",
+    answers: [0, true, ["a", "b"], 0], factual_errors: [], clarity: 4, usefulness: 4, too_long: false, notes: "",
   }).success);
 });
 Deno.test("review schema: clarity out of range rejected", () => {
   assertFalse(ReviewResultSchema.safeParse({
-    answers: [], factual_errors: [], clarity: 6, too_long: false, notes: "",
+    answers: [], factual_errors: [], clarity: 6, usefulness: 4, too_long: false, notes: "",
   }).success);
 });
 
@@ -170,7 +187,7 @@ Deno.test("prompts: reviewer sees order_steps items shuffled, not in answer orde
 });
 Deno.test("prompts: revise prompt names mismatched steps and reviewer notes", () => {
   const all = revisePrompt(LessonDraftSchema.parse(valid), {
-    answers: [1, true, [], 0], factual_errors: ["PUT claim is wrong"], clarity: 3, too_long: false, notes: "tighten",
+    answers: [1, true, [], 0], factual_errors: ["PUT claim is wrong"], clarity: 3, usefulness: 4, unsupported_questions: [], outdated: [], too_long: false, notes: "tighten",
   }, [1]).map((m) => m.content).join("\n");
   assertStringIncludes(all, "PUT claim is wrong");
   assertStringIncludes(all, "tighten");

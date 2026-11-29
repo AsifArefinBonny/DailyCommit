@@ -315,10 +315,28 @@ async function finishLesson() {
     h("h1", {}, perfect ? "Perfect lesson!" : "Lesson complete!"),
     h("p", {}, `Score ${r.correct}/${r.total} · +${r.xp} XP`),
     h("p", {}, `🔥 ${r.streak}-day streak`)),
+    rateCard(l.ul),
     h("button", { onclick: () => learn() }, "▶ Next lesson"),
     h("div", { class: "row", style: "margin-top:8px" },
       h("button", { class: "secondary", onclick: () => (location.hash = "#/home") }, "Home"),
       h("button", { class: "secondary", onclick: () => (location.hash = "#/review/" + l.ul) }, "Review")));
+}
+
+// "Was this useful?" — learners are the final judges of lesson quality.
+function rateCard(ul) {
+  const box = h("div", { class: "card", style: "text-align:center" }, h("div", {}, "Was this lesson useful?"));
+  const vote = async (useful) => {
+    btns.forEach((b) => (b.disabled = true));
+    try {
+      const r = await api("rate", { ul, useful });
+      haptic("success");
+      box.replaceChildren(h("div", {}, useful ? "🙏 Thanks — glad it helped!"
+        : r.hidden ? "🙏 Thanks. That lesson is out — a better one is on its way." : "🙏 Thanks — this helps us pick better lessons."));
+    } catch (_) { btns.forEach((b) => (b.disabled = false)); toast("Couldn't save — try again"); }
+  };
+  const btns = [h("button", { class: "secondary", onclick: () => vote(true) }, "👍 Useful"), h("button", { class: "secondary", onclick: () => vote(false) }, "👎 Not useful")];
+  box.append(h("div", { class: "row", style: "margin-top:8px" }, btns));
+  return box;
 }
 
 // ---- Progress & history --------------------------------------------------------------------------
@@ -397,6 +415,7 @@ async function admin() {
       h("div", { class: "stat" }, h("b", {}, o.lessons.completedToday), h("span", {}, "lessons today")),
       h("div", { class: "stat" }, h("b", {}, o.lessons.bankApproved), h("span", {}, "lessons in bank")),
       h("div", { class: "stat" }, h("b", {}, o.lessons.hidden), h("span", {}, "hidden"))),
+    o.ratings ? h("div", { class: "card" }, `Lesson ratings (7 days): 👍 ${o.ratings.up} · 👎 ${o.ratings.down}`) : null,
     h("h2", {}, "Free AI usage today"),
     h("div", { class: "card" }, o.ai.map((p) => h("div", { style: "margin:6px 0" },
       h("b", {}, p.provider), ` · ${p.used}/${p.limit} requests`, p.paused ? " · ⏸ paused" : "",

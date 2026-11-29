@@ -7,6 +7,7 @@ import { answersMatch } from "../lesson/grade.ts";
 import type { StepRow } from "../bot/render.ts";
 import { newsFor } from "../news/serve.ts";
 import { requestCustomLesson } from "../lesson/custom.ts";
+import { rateLesson } from "../lesson/rating.ts";
 import { DAILY_LESSON_CAP, limitReachedText, pickLesson } from "../bot/serve.ts";
 import { updateReview } from "../bot/session.ts";
 import { validTimezone } from "../bot/onboarding.ts";
@@ -103,6 +104,12 @@ async function route(db: Db, user: AppUser, b: Record<string, unknown>): Promise
     case "settings": return settings(db, user, b.patch);
     case "topics": return topics(db, user, b.fields, b.timezone);
     case "leaderboard": return leaderboard(db, user);
+    case "rate": {
+      if (typeof b.useful !== "boolean") throw new HttpError(400, "useful must be true or false");
+      const ul = await ownLesson(db, user, String(b.ul ?? ""));
+      const isOwner = String(user.telegram_user_id) === (getOptionalEnv("OWNER_TELEGRAM_ID") ?? "");
+      return { ok: true, ...(await rateLesson(db, user.id, ul.lesson_id, b.useful, { isOwner })) };
+    }
     case "custom": {
       const topic = typeof b.topic === "string" ? b.topic.replace(/\s+/g, " ").trim() : "";
       if (topic.length < 3) throw new HttpError(400, "Type a topic (at least 3 letters)");

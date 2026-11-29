@@ -12,7 +12,7 @@ export interface PlanOpts {
   maxOpenJobs?: number;
 }
 
-interface TopicRow { id: string; weight: number }
+interface TopicRow { id: string; weight: number; source?: string }
 interface UserTopicRow { user_id: string; topic_id: string; level: Level }
 interface LessonRow { id: string; topic_id: string; level: Level }
 interface JobRow { topic_id: string; level: Level }
@@ -43,7 +43,7 @@ export async function planBankJobs(
   const struggling = (topicId: string, level: Level) => (failCount.get(`${topicId}|${level}`) ?? 0) >= MAX_RECENT_FAILURES;
 
   const [{ data: topics }, { data: users }, { data: follows }, { data: lessons }, { data: done }] = await Promise.all([
-    db.from("topic").select("id, weight").eq("status", "active"),
+    db.from("topic").select("id, weight, source").eq("status", "active"),
     db.from("app_user").select("id").eq("paused", false),
     db.from("user_topic").select("user_id, topic_id, level"),
     db.from("lesson").select("id, topic_id, level").eq("status", "approved"),
@@ -59,7 +59,8 @@ export async function planBankJobs(
   }
 
   const candidates: { topicId: string; level: Level; score: number }[] = [];
-  for (const t of (topics ?? []) as TopicRow[]) {
+  // "What's new" topics are written only from fact-checked news, never as generic bank lessons
+  for (const t of ((topics ?? []) as TopicRow[]).filter((x) => x.source !== "news")) {
     const followers = follow.filter((f) => f.topic_id === t.id);
     const levelShare = new Map<Level, number>();
     if (followers.length === 0) levelShare.set("intermediate", 1);

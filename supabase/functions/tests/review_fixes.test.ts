@@ -107,9 +107,9 @@ Deno.test("minor: empty or [] reviewer answer never matches option 0", () => {
   assertFalse(answersMatch("mcq", 0, []));
 });
 Deno.test("minor: clarity 4.5 or '4' is accepted and rounded", () => {
-  const r = ReviewResultSchema.parse({ answers: [], factual_errors: [], clarity: "4", too_long: false, notes: "" });
+  const r = ReviewResultSchema.parse({ answers: [], factual_errors: [], clarity: "4", usefulness: 4, too_long: false, notes: "" });
   assertEquals(r.clarity, 4);
-  assertEquals(ReviewResultSchema.parse({ answers: [], factual_errors: [], clarity: 4.5, too_long: false, notes: "" }).clarity, 5);
+  assertEquals(ReviewResultSchema.parse({ answers: [], factual_errors: [], clarity: 4.5, usefulness: 4, too_long: false, notes: "" }).clarity, 5);
 });
 Deno.test("cloudflare-style 403 'upgrade to paid' is a model problem, not an auth failure", () => {
   assertEquals(classifyHttpError(403, '{"errors":[{"message":"This model requires the Workers Paid plan. Upgrade"}]}').cls, "model_unavailable");

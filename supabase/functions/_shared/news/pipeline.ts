@@ -3,6 +3,7 @@ import { type AiRequest, type AiResult, callAI } from "../ai/router.ts";
 import { extractJson } from "../ai/json.ts";
 import { log } from "../log.ts";
 import { parseFeed } from "./feed.ts";
+import { queueNewsLesson } from "./lesson.ts";
 
 const MAX_AGE_MS = 48 * 3_600_000;
 const CANDIDATES = 12;
@@ -142,10 +143,13 @@ export async function pickDailyNews(
     items.unshift(item); // fall back to the chosen story, title only
     return fallback(`check: ${c.ok ? (verdict?.problems ?? []).join("; ") : c.reason}`);
   }
-  await db.from("daily_news").insert({
+  const { data: saved } = await db.from("daily_news").insert({
     field, day, news_item_id: item.id, headline: draft.headline, summary: draft.summary, why_it_matters: draft.why_it_matters,
     status: "approved", writer: `${w.provider}/${w.model}`, checker: c.ok ? `${c.provider}/${c.model}` : null,
-  });
+  }).select("id").single();
+  const newsId = (saved as { id?: string } | null)?.id;
+  // Only fact-checked stories become "What's new" lessons (never fallbacks).
+  if (newsId) await queueNewsLesson(db, field, newsId, draft.headline).catch((e) => log("error", "news lesson queue failed", { field, error: String(e) }));
   return "approved";
 }
 

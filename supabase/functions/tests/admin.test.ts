@@ -124,3 +124,14 @@ Deno.test("admin: users list and a user's detail with history", async () => {
   const one = await call(db, { op: "admin_user", id: "u2" });
   assertEquals(one.json.history[0].title, "Idempotency");
 });
+Deno.test("admin: 👎-rated lessons show up in Issues and ratings in the overview", async () => {
+  const db = world();
+  const now = new Date().toISOString();
+  db.rows("lesson_rating").push({ id: "r1", user_id: "u2", lesson_id: "L1", useful: false, created_at: now });
+  db.rows("lesson_rating").push({ id: "r2", user_id: "owner", lesson_id: "L1", useful: true, created_at: now });
+  const o = (await call(db, { op: "admin_overview" })).json;
+  assertEquals(o.ratings.up, 1);
+  assertEquals(o.ratings.down, 1);
+  const it = (await call(db, { op: "admin_issues" })).json.items.find((i: { kind: string }) => i.kind === "rating");
+  assertStringIncludes(it.title, "Idempotency");
+});

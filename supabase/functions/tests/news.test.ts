@@ -152,3 +152,24 @@ Deno.test("news: fallback headline drops a trailing ' - Publisher'", async () =>
   await pickDailyNews(asDb(db), "security", "2026-11-28", { callAI: ai([{ ok: false, reason: "no_budget", attempts: [] }]), now });
   assertEquals(db.rows("daily_news")[0].headline, "CISA adds Drupal flaw to KEV catalog");
 });
+
+// ---- "What's new" lessons from fact-checked news -------------------------------------------
+const PICK = () => W({ index: 0, headline: "Playwright 2.0 brings AI test generation", summary: "Playwright 2.0 adds an AI-assisted test generator.", why_it_matters: "Less boilerplate." });
+Deno.test("news lesson: an approved briefing queues a What's-new lesson and its followers get the topic", async () => {
+  const db = newsDb();
+  db.rows("topic").push({ id: "t-ui", slug: "ui-automation", name: "UI Automation", field: "automation", source: "config", status: "active" });
+  db.rows("user_topic").push({ user_id: "u1", topic_id: "t-ui" });
+  await pickDailyNews(asDb(db), "automation", "2026-11-28", { callAI: ai([PICK(), C({ supported: true, problems: [] })]), now });
+  const t = db.rows("topic").find((x) => x.slug === "whats-new-automation")!;
+  assertEquals(t.source, "news");
+  assertStringIncludes(String(t.name), "What's New");
+  assert(db.rows("user_topic").some((f) => f.user_id === "u1" && f.topic_id === t.id), "field follower auto-follows");
+  const job = db.rows("ai_job").find((j) => j.kind === "news_lesson")!;
+  assertEquals(job.topic_id, t.id);
+  assertEquals(job.news_id, db.rows("daily_news")[0].id);
+});
+Deno.test("news lesson: a fallback (unchecked) briefing never becomes a lesson", async () => {
+  const db = newsDb();
+  await pickDailyNews(asDb(db), "automation", "2026-11-28", { callAI: ai([PICK(), C({ supported: false, problems: ["x"] })]), now });
+  assertEquals(db.rows("ai_job").length, 0);
+});

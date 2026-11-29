@@ -10,7 +10,8 @@ import { reviewerPrompt, revisePrompt, writerPrompt } from "./prompts.ts";
 export type JobState = "write" | "review" | "revise" | "rereview" | "done" | "rejected" | "failed";
 export interface AiJob {
   id: string;
-  kind: "bank_lesson" | "custom_lesson";
+  kind: "bank_lesson" | "custom_lesson" | "news_lesson";
+  news_id?: string | null;
   topic_id: string;
   level: "beginner" | "intermediate" | "advanced";
   custom_topic_text: string | null;
@@ -43,7 +44,15 @@ const MAX_INVALID = 2;
 /** A job that couldn't run (no budget / providers down) waits this long before being claimed again. */
 const BACKOFF_MS = 5 * 60_000;
 const MAX_CRASHES = 2;
-const MIN_CLARITY = 3;
+/** Quality gate (owner: content quality first) — only lessons a strict reviewer rates 4+/5 ship. */
+export const MIN_CLARITY = 4;
+export const MIN_USEFULNESS = 4;
+export const QUALITY_VERSION = 2;
+
+export function passesGate(review: ReviewResult, mismatches: number[]): boolean {
+  return mismatches.length === 0 && review.factual_errors.length === 0 && (review.outdated ?? []).length === 0 &&
+    (review.unsupported_questions ?? []).length === 0 && review.clarity >= MIN_CLARITY && review.usefulness >= MIN_USEFULNESS;
+}
 const ACTIVE: JobState[] = ["write", "review", "revise", "rereview"];
 
 /** Performs exactly one AI step for the job and persists the new state. Never throws on AI failure. */
@@ -79,6 +88,8 @@ async function step(db: Db, job: AiJob, deps: PipelineDeps): Promise<{ state: Jo
   const { data: topic } = await db.from("topic").select("*").eq("id", job.topic_id).maybeSingle();
   if (!topic) throw new Error(`topic ${job.topic_id} not found`);
   const t = topic as TopicRow;
+  const source = job.kind === "news_lesson" ? await newsSource(db, job.news_id ?? null) : undefined;
+  if (job.kind === "news_lesson" && !source) throw new Error(`news source ${job.news_id} missing`);
 
   const save = async (patch: Partial<AiJob>, note: string, backoff = false) => {
     const lockedUntil = backoff ? new Date(Date.now() + BACKOFF_MS).toISOString() : null;
@@ -109,7 +120,8 @@ async function step(db: Db, job: AiJob, deps: PipelineDeps): Promise<{ state: Jo
         messages: writerPrompt({
           topicName: t.name, field: t.field, concepts: t.concepts ?? [], level: job.level,
           avoidTitles: ((recent ?? []) as { title: string }[]).map((x) => x.title),
-          customRequest: job.custom_topic_text ?? undefined,
+          customRequest: source ? undefined : job.custom_topic_text ?? undefined,
+          source,
           previousError: job.attempts > 0 && job.last_error?.startsWith("lesson invalid") ? job.last_error : undefined,
         }),
       });
@@ -141,14 +153,14 @@ async function step(db: Db, job: AiJob, deps: PipelineDeps): Promise<{ state: Jo
         purpose: p("review"), bucket, role: "reviewer", json: true, jobId: job.id,
         excludeProviders: job.writer_provider ? [job.writer_provider] : [],
         preferDifferentFamilyFrom: writerFamily,
-        messages: reviewerPrompt(job.draft!),
+        messages: reviewerPrompt(job.draft!, undefined, source),
       });
       if (!r.ok) return aiFailed(r);
       const parsed = ReviewResultSchema.safeParse(extractJson(r.text));
       if (!parsed.success) return invalid(`review invalid: ${parsed.error.issues[0]?.message ?? "bad json"}`);
       const review = parsed.data;
       const mismatches = mismatchesOf(job.draft!, review);
-      const pass = mismatches.length === 0 && review.factual_errors.length === 0 && review.clarity >= MIN_CLARITY;
+      const pass = passesGate(review, mismatches);
       if (pass) {
         const lessonId = await insertApprovedLesson(db, job, t, job.draft!, review, { provider: r.provider, model: r.model });
         if (custom && t.status === "pending") await db.from("topic").update({ status: "active" }).eq("id", t.id);
@@ -160,6 +172,16 @@ async function step(db: Db, job: AiJob, deps: PipelineDeps): Promise<{ state: Jo
     }
   }
   return { state: job.state, note: "noop" };
+}
+
+async function newsSource(db: Db, newsId: string | null) {
+  if (!newsId) return undefined;
+  const { data: n } = await db.from("daily_news").select("headline, summary, news_item_id").eq("id", newsId).maybeSingle();
+  const dn = n as { headline: string; summary: string | null; news_item_id: string } | null;
+  if (!dn) return undefined;
+  const { data: it } = await db.from("news_item").select("title, text").eq("id", dn.news_item_id).maybeSingle();
+  const item = it as { title: string; text: string | null } | null;
+  return { headline: dn.headline, summary: dn.summary, text: item?.text || item?.title || dn.headline };
 }
 
 function parseLesson(text: string): { ok: true; value: LessonDraft } | { ok: false; error: string } {
@@ -183,11 +205,14 @@ export function mismatchesOf(l: LessonDraft, review: ReviewResult): number[] {
     .map(({ idx }) => idx);
 }
 
-function summary(r: ReviewResult, mismatches: number[]): string {
+export function summary(r: ReviewResult, mismatches: number[]): string {
   return [
     mismatches.length ? `answer mismatch at ${mismatches.map((i) => i + 1).join(",")}` : "",
     r.factual_errors.length ? `factual: ${r.factual_errors.join("; ")}` : "",
+    (r.outdated ?? []).length ? `outdated: ${r.outdated.join("; ")}` : "",
+    (r.unsupported_questions ?? []).length ? `not answerable from read: q${r.unsupported_questions.join(",q")}` : "",
     r.clarity < MIN_CLARITY ? `clarity ${r.clarity}` : "",
+    r.usefulness < MIN_USEFULNESS ? `usefulness ${r.usefulness}` : "",
   ].filter(Boolean).join(" | ").slice(0, 400);
 }
 
@@ -223,7 +248,7 @@ export async function insertApprovedLesson(
     topic_id: job.topic_id, title: draft.title, level: draft.level, status: "approved",
     estimated_seconds: draft.estimated_seconds, writer_provider: job.writer_provider,
     writer_model: job.writer_model, reviewer_provider: reviewer.provider, reviewer_model: reviewer.model,
-    review_score: review.clarity,
+    review_score: review.clarity, usefulness: review.usefulness, quality_version: QUALITY_VERSION,
   }).select("id").single();
   if (error || !data) throw new Error(`lesson insert failed: ${error?.message}`);
   const id = (data as { id: string }).id;

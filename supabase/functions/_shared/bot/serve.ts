@@ -8,6 +8,9 @@ export function limitReachedText(): string {
   return `🌟 You've done ${DAILY_LESSON_CAP} lessons today — amazing! We're out of questions for today. Come back tomorrow for more.`;
 }
 
+const NEWS_FRESH_DAYS = 3;
+const NEWS_MAX_AGE_DAYS = 7;
+
 export type Pick =
   | { kind: "resume"; userLessonId: string; lessonId: string }
   | { kind: "lesson"; lessonId: string }
@@ -34,17 +37,23 @@ export async function pickLesson(db: Db, userId: string): Promise<Pick> {
   const { data: lessons } = await db.from("lesson").select("id, topic_id, level, created_at")
     .eq("status", "approved").in("topic_id", topicIds).order("created_at", { ascending: true });
   const levelOf = new Map(topics.map((t) => [t.topic_id, t.level]));
-  // a lesson the person asked for ("learn anything") comes first
-  const { data: own } = await db.from("topic").select("id").in("id", topicIds).eq("source", "user");
-  const custom = new Set(((own ?? []) as { id: string }[]).map((t) => t.id));
-  const candidates = ((lessons ?? []) as LessonRow[]).filter((l) => !seen.has(l.id));
+  // a lesson the person asked for ("learn anything") comes first, then fresh "What's new" lessons
+  const { data: special } = await db.from("topic").select("id, source").in("id", topicIds).in("source", ["user", "news"]);
+  const sp = (special ?? []) as { id: string; source: string }[];
+  const custom = new Set(sp.filter((t) => t.source === "user").map((t) => t.id));
+  const news = new Set(sp.filter((t) => t.source === "news").map((t) => t.id));
+  const freshSince = new Date(Date.now() - NEWS_FRESH_DAYS * 86_400_000).toISOString();
+  const staleBefore = new Date(Date.now() - NEWS_MAX_AGE_DAYS * 86_400_000).toISOString();
+  const rank = (l: LessonRow) => custom.has(l.topic_id) ? 0 : news.has(l.topic_id) && l.created_at >= freshSince ? 1 : 2;
+  const candidates = ((lessons ?? []) as LessonRow[])
+    .filter((l) => !seen.has(l.id) && !(news.has(l.topic_id) && l.created_at < staleBefore)); // old news isn't news
   const done = new Map<string, number>();
   for (const r of rows) {
     const l = ((lessons ?? []) as LessonRow[]).find((x) => x.id === r.lesson_id);
     if (l) done.set(l.topic_id, (done.get(l.topic_id) ?? 0) + 1);
   }
   const ranked = candidates.sort((a, b) =>
-    (custom.has(a.topic_id) ? 0 : 1) - (custom.has(b.topic_id) ? 0 : 1) ||
+    rank(a) - rank(b) ||
     (a.level === levelOf.get(a.topic_id) ? 0 : 1) - (b.level === levelOf.get(b.topic_id) ? 0 : 1) ||
     (done.get(a.topic_id) ?? 0) - (done.get(b.topic_id) ?? 0)
   );

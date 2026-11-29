@@ -14,11 +14,13 @@ import { fetchNews, newsFields, pickDailyNews } from "../_shared/news/pipeline.t
 import { CATALOG } from "../_shared/config/catalog.ts";
 import { getEnv } from "../_shared/env.ts";
 import { planBankJobs } from "../_shared/lesson/planner.ts";
+import { recheckLessons } from "../_shared/lesson/recheck.ts";
 import { advanceJob, type AiJob, type JobState } from "../_shared/lesson/pipeline.ts";
 
 export const JOBS = [
   "ai-jobs", "bank-plan", "catalog-sync", "cleanup", "model-discovery", "daily-report",
   "dispatch", "nudge", "custom-ready", "bot-setup", "rivals", "news-fetch", "news-pick", "ai-tester", "quality-check",
+  "quality-recheck",
 ] as const;
 export type JobName = typeof JOBS[number];
 
@@ -138,6 +140,10 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
           out[field] = await pickDailyNews(db, field, day);
         }
         return { status: "ok", detail: out };
+      }
+      case "quality-recheck": {
+        const r = await recheckLessons(db, { max: 2 });
+        return { status: r.checked ? "ok" : "skipped", detail: r };
       }
       case "ai-tester": {
         const r = await runAiTester(db);

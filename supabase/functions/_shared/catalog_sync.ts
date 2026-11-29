@@ -30,7 +30,7 @@ export async function syncCatalog(db: Db): Promise<{ upserted: number; retired: 
 }
 
 async function followNewTopics(db: Db): Promise<number> {
-  const { data: tps } = await db.from("topic").select("id, field").eq("source", "config").eq("status", "active");
+  const { data: tps } = await db.from("topic").select("id, field").in("source", ["config", "news"]).eq("status", "active");
   const topics = (tps ?? []) as { id: string; field: string }[];
   const fieldOf = new Map(topics.map((t) => [t.id, t.field]));
   const { data: fol } = await db.from("user_topic").select("user_id, topic_id");

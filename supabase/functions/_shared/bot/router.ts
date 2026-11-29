@@ -8,7 +8,7 @@ import {
 } from "./commands.ts";
 import { fieldsCard, onFields, onPrefs, onTime, onTz } from "./onboarding.ts";
 import { newsFor, newsHtml } from "../news/serve.ts";
-import { type Ctx, finish, onAnswer, onNext, startLesson } from "./session.ts";
+import { type Ctx, finish, onAnswer, onNext, onRate, startLesson } from "./session.ts";
 import { type Bot, esc } from "./tg.ts";
 import { cb, newToken, parseCb, readToken } from "./tokens.ts";
 import { type AppUser, ensureUser, type TgFrom } from "./users.ts";
@@ -166,6 +166,7 @@ async function onCallback(ctx: Ctx, user: AppUser, q: NonNullable<Update["callba
     case "answer":
     case "order": return onAnswer(ctx, user, tok, a);
     case "finish": return finish(ctx, user, String(tok.payload.ul));
+    case "rate": return onRate(ctx, user, String(tok.payload.ul), a);
     case "progress": ctx.messageId = undefined; return progress(ctx, user);
     case "feedback_menu": ctx.messageId = undefined; return feedbackMenu(ctx, user, { ul: tok.payload.ul as string });
     case "fb_type": return onFeedbackType(ctx, user, tok, a);

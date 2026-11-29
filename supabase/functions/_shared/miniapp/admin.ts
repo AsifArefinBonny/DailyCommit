@@ -24,14 +24,16 @@ export async function adminOp(db: Db, bot: Bot | undefined, op: string, b: Recor
 
 async function overview(db: Db) {
   const today = new Date().toISOString().slice(0, 10);
-  const [u, act, budget, states, lessons, jobs] = await Promise.all([
+  const [u, act, budget, states, lessons, jobs, rates] = await Promise.all([
     db.from("app_user").select("id, created_at, last_seen_at, paused"),
     db.from("daily_activity").select("user_id, activity_date, lessons_completed").gte("activity_date", isoAgo(7 * DAY).slice(0, 10)),
     db.from("ai_budget_day").select("*").eq("day", today),
     db.from("ai_provider_state").select("provider, disabled_until"),
     db.from("lesson").select("id, status"),
     db.from("ai_job").select("state"),
+    db.from("lesson_rating").select("useful").gte("created_at", isoAgo(7 * DAY)),
   ]);
+  const rateRows = (rates.data ?? []) as { useful: boolean }[];
   const all = (u.data ?? []) as { id: string; created_at: string; last_seen_at: string | null; paused: boolean }[];
   const acts = (act.data ?? []) as { user_id: string; activity_date: string; lessons_completed: number }[];
   const per = new Map<string, { provider: string; used: number; limit: number; paused: boolean }>();
@@ -45,6 +47,7 @@ async function overview(db: Db) {
   }
   const lessonRows = (lessons.data ?? []) as { status: string }[];
   return {
+    ratings: { up: rateRows.filter((r) => r.useful).length, down: rateRows.filter((r) => !r.useful).length },
     users: {
       total: all.length,
       newToday: all.filter((x) => (x.created_at ?? "").startsWith(today)).length,
@@ -75,12 +78,13 @@ function copyText(kind: string, at: string, title: string, detail: unknown): str
 
 async function issues(db: Db) {
   const since = isoAgo(7 * DAY);
-  const [errs, jobs, ai, alerts, bugs] = await Promise.all([
+  const [errs, jobs, ai, alerts, bugs, downs] = await Promise.all([
     db.from("app_error").select("*").eq("resolved", false).gte("at", since).order("at", { ascending: false }).limit(50),
     db.from("job_run").select("*").eq("status", "error").gte("started_at", since).order("started_at", { ascending: false }).limit(50),
     db.from("ai_call_log").select("provider, model, error_class, error_message, at").eq("status", "error").gte("at", isoAgo(DAY)),
     db.from("alert_log").select("*").eq("resolved", false).gte("sent_at", since).order("sent_at", { ascending: false }).limit(100),
     db.from("feedback").select("*").eq("type", "bug").in("status", ["new", "in_progress"]).order("created_at", { ascending: false }).limit(50),
+    db.from("lesson_rating").select("lesson_id, created_at").eq("useful", false).gte("created_at", since),
   ]);
   const items: Issue[] = [];
   for (const e of (errs.data ?? []) as { id: string; at: string; source: string; message: string; context: unknown }[]) {
@@ -105,6 +109,20 @@ async function issues(db: Db) {
   }
   for (const f of (bugs.data ?? []) as { id: string; message: string; created_at: string; source: string; lesson_id: string | null }[]) {
     items.push({ kind: "bug", id: f.id, at: f.created_at, title: `${f.source === "ai_tester" ? "🤖 " : ""}Bug report: ${f.message}`.slice(0, 160), detail: f.lesson_id ? `lesson ${f.lesson_id}` : "", copy: copyText("bug report", f.created_at, f.message, { lesson_id: f.lesson_id, source: f.source }) });
+  }
+  const downRows = (downs.data ?? []) as { lesson_id: string; created_at: string }[];
+  if (downRows.length) {
+    const byLesson = new Map<string, { n: number; at: string }>();
+    for (const d of downRows) {
+      const g = byLesson.get(d.lesson_id) ?? { n: 0, at: d.created_at };
+      g.n++; if (d.created_at > g.at) g.at = d.created_at; byLesson.set(d.lesson_id, g);
+    }
+    const { data: ls } = await db.from("lesson").select("id, title, status").in("id", [...byLesson.keys()]);
+    for (const l of (ls ?? []) as { id: string; title: string; status: string }[]) {
+      const g = byLesson.get(l.id)!;
+      const title = `👎 “${l.title}” rated not useful ×${g.n}${l.status === "hidden" ? " (hidden)" : ""}`;
+      items.push({ kind: "rating", id: l.id, at: g.at, title, detail: `lesson ${l.id} · status ${l.status}`, copy: copyText("rating", g.at, title, { lesson_id: l.id }) });
+    }
   }
   items.sort((a, b) => b.at.localeCompare(a.at));
   return { items };

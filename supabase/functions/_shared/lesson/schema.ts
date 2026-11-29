@@ -1,7 +1,9 @@
 import { z } from "zod";
 
 export const LEVELS = ["beginner", "intermediate", "advanced"] as const;
-export const MAX_READ_WORDS = 60;
+export const MAX_READ_WORDS = 130;
+/** The first read step must actually teach (owner: content quality first). */
+export const MIN_READ_WORDS = 45;
 export const MAX_DIAGRAM_NODES = 12;
 const URL_RE = /https?:\/\//i;
 const MERMAID_TYPES = /^\s*(graph|flowchart|sequenceDiagram)\b/;
@@ -94,6 +96,10 @@ export const LessonDraftSchema = z.object({
   if (l.steps[0]?.widget !== "read") {
     ctx.addIssue({ code: "custom", message: "first step must be a read step", path: ["steps", 0] });
   }
+  const first = l.steps[0];
+  if (first?.widget === "read" && wordCount(first.text) < MIN_READ_WORDS) {
+    ctx.addIssue({ code: "custom", message: `first read step must be >= ${MIN_READ_WORDS} words (teach before testing)`, path: ["steps", 0, "text"] });
+  }
   if (l.steps.filter((s) => s.widget !== "read").length < 2) {
     ctx.addIssue({ code: "custom", message: "need at least 2 interactive steps", path: ["steps"] });
   }
@@ -122,6 +128,12 @@ export const ReviewResultSchema = z.object({
   answers: z.array(z.union([z.number(), z.boolean(), z.string(), z.array(z.string())])),
   factual_errors: z.array(z.string()),
   clarity: z.coerce.number().min(1).max(5).transform((n) => Math.round(n)),
+  /** 5 = directly usable at work tomorrow, 1 = trivia */
+  usefulness: z.coerce.number().min(1).max(5).transform((n) => Math.round(n)),
+  /** 1-based numbers of questions whose answer needs facts the read step doesn't give */
+  unsupported_questions: z.array(z.coerce.number()).default([]),
+  /** deprecated APIs, old versions, superseded practices */
+  outdated: z.array(z.string()).default([]),
   too_long: z.boolean(),
   notes: z.string(),
 });

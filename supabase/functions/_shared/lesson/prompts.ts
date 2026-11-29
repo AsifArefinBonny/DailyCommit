@@ -10,7 +10,13 @@ export interface WriterInput {
   customRequest?: string;
   /** validation error from the previous attempt, fed back so the writer can fix it */
   previousError?: string;
+  /** YYYY-MM-DD; defaults to today */
+  today?: string;
+  /** "What's new" lessons: teach only from this fact-checked news source */
+  source?: { headline: string; summary: string | null; text: string };
 }
+
+export const todayIso = () => new Date().toISOString().slice(0, 10);
 
 const SHAPE = `{
   "title": string (<= 60 chars),
@@ -41,7 +47,14 @@ const QUALITY = `Quality bar (this lesson is the product — make it genuinely e
 - Questions test understanding or application, not recall of a phrase from the text.
 - Exactly one option is defensibly correct; avoid "all of the above", trick wording and double negatives.
 - The "why" names the misconception behind the most tempting wrong answer.
-- Facts must be current and widely accepted; prefer stable fundamentals over version-specific trivia.`;
+- Facts must be current and widely accepted; prefer stable fundamentals over version-specific trivia.
+- The read step is 60-120 words: the situation, the idea, and one concrete example.
+- The read step must state every fact a question needs — a careful reader can answer every question without outside knowledge.`;
+
+const freshness = (today: string) => `Freshness: Today is ${today}. Your training data may be out of date, so:
+- Teach today's recommended practice; never teach deprecated APIs, removed flags or superseded tools.
+- Do not call anything "new" or "latest", and avoid exact version numbers or release dates unless they are long
+  established (e.g. "Python 3", "HTTP/2"). If a detail depends on a version you are unsure of, leave it out.`;
 
 const LEVEL_GUIDE: Record<string, string> = {
   beginner: "Beginner: assume no prior knowledge of this topic; no jargon without a definition; one small example.",
@@ -60,14 +73,19 @@ const RULES = `Rules:
 - Be factually precise; if unsure about a fact, leave it out.`;
 
 export function writerPrompt(i: WriterInput): ChatMessage[] {
-  const subject = i.customRequest
+  const subject = i.source
+    ? `Write a "What's new" lesson about this fact-checked news story for people working in ${i.field}. ` +
+      `Every claim about the news must come from the SOURCE below (no outside facts about it); you may add stable, ` +
+      `well-known background to explain why it matters for their work. Questions test the news and what it means in practice.\n` +
+      `SOURCE headline: ${i.source.headline}\nSOURCE summary: ${i.source.summary ?? ""}\nSOURCE text: ${i.source.text.slice(0, 2500)}`
+    : i.customRequest
     ? `The learner asked for: "${i.customRequest}". Stay within that request.`
     : `Topic: ${i.topicName} (field: ${i.field}). Pick ONE of these concepts: ${i.concepts.join(", ")}.`;
   return [
     {
       role: "system",
       content: `You write short, interactive micro-lessons for software engineers and QA engineers, ` +
-        `in the style of Brilliant: read a little, then answer, then see why.\n${QUALITY}\n${RULES}\nJSON shape:\n${SHAPE}`,
+        `in the style of Brilliant: read a little, then answer, then see why.\n${QUALITY}\n${freshness(i.today ?? todayIso())}\n${RULES}\nJSON shape:\n${SHAPE}`,
     },
     {
       role: "user",
@@ -106,23 +124,31 @@ function questionsOnly(l: LessonDraft) {
   });
 }
 
-export function reviewerPrompt(l: LessonDraft): ChatMessage[] {
+export function reviewerPrompt(l: LessonDraft, today = todayIso(), source?: WriterInput["source"]): ChatMessage[] {
   const n = interactiveSteps(l).length;
   return [
     {
       role: "system",
       content: `You are a strict senior engineer and editor reviewing a micro-lesson before thousands of learners see it. ` +
         `Answer every question yourself using only the read step(s) and your expertise. Then check:\n` +
-        `- factual errors or outdated claims (list each in factual_errors);\n` +
+        `Today is ${today}.\n` +
+        `- factual errors (list each in factual_errors);\n` +
+        `- outdated content: deprecated APIs or flags, old versions presented as current, superseded tools or practices (list each in outdated);\n` +
+        `- unsupported_questions: 1-based numbers of questions whose correct answer needs a fact the read step does not state;\n` +
         `- any question that is ambiguous or has more than one correct option;\n` +
         `- weak distractor options that nobody would pick, or a giveaway answer;\n` +
         `- jargon not explained for the level, filler, or a read step that doesn't support the questions.\n` +
-        `clarity: 5 = excellent and engaging, 3 = acceptable, 1 = confusing. Put concrete fixes in notes.\n` +
+        `clarity: 5 = excellent and engaging, 3 = acceptable, 1 = confusing.\n` +
+        `usefulness: 5 = a working professional can use this at work tomorrow, 3 = nice to know, 1 = trivia. ` +
+        `Be demanding: only truly excellent, practical lessons get 4-5. Put concrete fixes in notes.\n` +
+        (source ? `This is a news lesson: every claim about the news must be supported by this SOURCE, else list it in factual_errors.\n` +
+          `SOURCE: ${source.headline} — ${source.summary ?? ""} ${source.text.slice(0, 2000)}\n` : "") +
         `Output ONLY a JSON object:\n` +
         `{"answers":[one entry per interactive step in order: option index (number) for mcq/fill_blank/code_predict/diagram_label, ` +
         `true/false for true_false, the items in correct order (array of strings) for order_steps, ` +
         `the buggy line number for spot_bug],` +
-        `"factual_errors":[strings; empty if none],"clarity":1-5,"too_long":boolean,"notes":string}`,
+        `"factual_errors":[strings; empty if none],"outdated":[strings; empty if none],"unsupported_questions":[numbers; empty if none],` +
+        `"clarity":1-5,"usefulness":1-5,"too_long":boolean,"notes":string}`,
     },
     {
       role: "user",
@@ -142,7 +168,11 @@ export function revisePrompt(l: LessonDraft, review: ReviewResult, mismatches: n
         `Interactive steps where the reviewer's answer differed from yours: ${steps} ` +
         `(make these unambiguous, or correct the answer if you were wrong).\n` +
         `Factual errors reported: ${review.factual_errors.join(" | ") || "none"}\n` +
-        `Clarity score: ${review.clarity}/5. Too long: ${review.too_long}.\nReviewer notes: ${review.notes || "none"}\n` +
+        `Outdated content: ${(review.outdated ?? []).join(" | ") || "none"} (replace with today's recommended practice)\n` +
+        `Questions not answerable from the read step: ${(review.unsupported_questions ?? []).join(", ") || "none"} ` +
+        `(add the missing fact to the read step, or change the question)\n` +
+        `Clarity: ${review.clarity}/5. Usefulness at work: ${review.usefulness ?? "?"}/5 (both must reach 4 — make it more practical and concrete).\n` +
+        `Too long: ${review.too_long}.\nReviewer notes: ${review.notes || "none"}\n` +
         `Your lesson:\n${JSON.stringify(l)}`,
     },
   ];

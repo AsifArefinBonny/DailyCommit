@@ -5,7 +5,7 @@ import { asDb, FakeDb } from "./fakes.ts";
 
 const lesson = JSON.parse(Deno.readTextFileSync(new URL("./fixtures/lesson_valid.json", import.meta.url)));
 const correctAnswers = [0, true, lesson.steps[3].items, 0];
-const goodReview = { answers: correctAnswers, factual_errors: [], clarity: 4, too_long: false, notes: "" };
+const goodReview = { answers: correctAnswers, factual_errors: [], clarity: 4, usefulness: 4, too_long: false, notes: "" };
 const badReview = { ...goodReview, answers: [1, true, lesson.steps[3].items, 0], notes: "step 2 ambiguous" };
 
 const W = (text: string): AiResult => ({ ok: true, text, provider: "groq", model: "openai/gpt-oss-120b", family: "gpt-oss" });
@@ -79,10 +79,32 @@ Deno.test("pipeline: factual error alone fails review", async () => {
   assertEquals(job(db).state, "revise");
 });
 
-Deno.test("pipeline: clarity below 3 fails review", async () => {
+Deno.test("pipeline: clarity 3 ('just acceptable') no longer passes — 4+ required", async () => {
   const db = setup();
-  await runAll(db, [W(JSON.stringify(lesson)), R({ ...goodReview, clarity: 2 })]);
+  await runAll(db, [W(JSON.stringify(lesson)), R({ ...goodReview, clarity: 3 })]);
   assertEquals(job(db).state, "revise");
+});
+Deno.test("pipeline: low usefulness fails review", async () => {
+  const db = setup();
+  await runAll(db, [W(JSON.stringify(lesson)), R({ ...goodReview, usefulness: 3 })]);
+  assertEquals(job(db).state, "revise");
+});
+Deno.test("pipeline: a question not answerable from the read step fails review", async () => {
+  const db = setup();
+  await runAll(db, [W(JSON.stringify(lesson)), R({ ...goodReview, unsupported_questions: [2] })]);
+  assertEquals(job(db).state, "revise");
+});
+Deno.test("pipeline: outdated content fails review", async () => {
+  const db = setup();
+  await runAll(db, [W(JSON.stringify(lesson)), R({ ...goodReview, outdated: ["uses Selenium 3 API"] })]);
+  assertEquals(job(db).state, "revise");
+});
+Deno.test("pipeline: approved lessons store usefulness and quality version 2", async () => {
+  const db = setup();
+  await runAll(db, [W(JSON.stringify(lesson)), R({ ...goodReview, usefulness: 5 })]);
+  const l = db.rows("lesson").find((x) => x.id !== "old")!;
+  assertEquals(l.usefulness, 5);
+  assertEquals(l.quality_version, 2);
 });
 
 Deno.test("pipeline: reviewer answer count mismatch fails review", async () => {
@@ -203,4 +225,19 @@ Deno.test("pipeline: option explanations are stored server-side, not in client c
   const mcq = db.rows("lesson_step").find((s) => Number(s.idx) === 1)!;
   assertEquals((mcq.option_whys as string[]).length, 3);
   assertFalse("option_whys" in (mcq.content as object));
+});
+
+Deno.test("pipeline: a news lesson is written and reviewed strictly from the fact-checked source", async () => {
+  const db = new FakeDb({
+    topic: [{ id: "tn", slug: "whats-new-qa", name: "What's New in Testing & QA", field: "qa", concepts: [], status: "active", source: "news" }],
+    daily_news: [{ id: "dn1", field: "qa", headline: "Playwright 2.0 ships", summary: "Adds AI test generation.", news_item_id: "ni1", status: "approved" }],
+    news_item: [{ id: "ni1", title: "Playwright 2.0", text: "Playwright 2.0 adds an AI-assisted test generator and faster tracing.", url: "https://x.example" }],
+    ai_job: [{ id: "j1", kind: "news_lesson", topic_id: "tn", level: "intermediate", state: "write", attempts: 0, custom_topic_text: "Playwright 2.0 ships", news_id: "dn1" }],
+  });
+  const seen: AiRequest[] = [];
+  await runAll(db, [W(JSON.stringify(lesson)), R(goodReview)], seen);
+  assert(seen[0].messages[1].content.includes("SOURCE text: Playwright 2.0 adds an AI-assisted"), "writer sees the source");
+  assert(seen[1].messages[0].content.includes("SOURCE: Playwright 2.0 ships"), "reviewer checks against the source");
+  assertEquals(seen[0].bucket, "bank");
+  assertEquals(job(db).state, "done");
 });

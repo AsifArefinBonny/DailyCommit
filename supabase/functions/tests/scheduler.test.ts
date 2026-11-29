@@ -274,3 +274,12 @@ Deno.test("scheduler: cleanup removes rate counters older than 2 days", async ()
   await handleScheduler(post({ job: "cleanup" }, "cron-secret-value-1"), { db: asDb(db) });
   assertEquals(db.rows("rate_counter").map((r) => r.key), ["new"]);
 });
+Deno.test("planner: What's-new (news) topics never get generic bank lessons", async () => {
+  const db = new FakeDb({
+    topic: [topic("wn", { source: "news" }), topic("b", { source: "config" })],
+    app_user: [{ id: "u1", paused: false }],
+    user_topic: [{ user_id: "u1", topic_id: "wn", level: "intermediate" }, { user_id: "u1", topic_id: "b", level: "intermediate" }],
+  });
+  const r = await planBankJobs(asDb(db), { maxNewJobs: 5 });
+  assert(r.created.every((c) => c.topicId !== "wn"));
+});
