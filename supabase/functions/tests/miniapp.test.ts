@@ -292,3 +292,13 @@ Deno.test("miniapp: fresh What's-new lessons come before regular ones; stale (> 
   db.rows("user_lesson").forEach((r) => (r.completed_at = new Date().toISOString()));
   assertEquals((await call(db, { op: "next" })).json.title, "Idempotency", "then regular lessons; stale news skipped");
 });
+Deno.test("miniapp: role and industry can be saved and are returned with the choices", async () => {
+  const db = world();
+  assertEquals((await call(db, { op: "settings", patch: { profession: "qa-engineer", industry: "fintech" } })).status, 200);
+  const me = (await call(db, { op: "me" })).json;
+  assertEquals(me.user.profession, "qa-engineer");
+  assertEquals(me.user.industry, "fintech");
+  assert(me.professions.some((p: { slug: string }) => p.slug === "sdet"));
+  assert(me.industries.some((i: { slug: string }) => i.slug === "healthcare"));
+  assertEquals((await call(db, { op: "settings", patch: { profession: "astronaut" } })).status, 400);
+});

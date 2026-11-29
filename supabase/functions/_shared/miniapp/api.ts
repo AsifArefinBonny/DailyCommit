@@ -5,7 +5,8 @@ import { redactSecrets } from "../redact.ts";
 import { verifyInitData, type WebAppUser } from "../webapp_auth.ts";
 import { answersMatch } from "../lesson/grade.ts";
 import type { StepRow } from "../bot/render.ts";
-import { newsFor } from "../news/serve.ts";
+import { newsBriefing } from "../news/serve.ts";
+import { INDUSTRIES, PROFESSIONS } from "../config/professions.ts";
 import { requestCustomLesson } from "../lesson/custom.ts";
 import { rateLesson } from "../lesson/rating.ts";
 import { DAILY_LESSON_CAP, limitReachedText, pickLesson } from "../bot/serve.ts";
@@ -127,16 +128,20 @@ async function me(db: Db, u: AppUser) {
   const myFields = new Set(((tps ?? []) as { field: string }[]).map((t) => t.field));
   const today = localDate(u.timezone);
   const { data: act } = await db.from("daily_activity").select("lessons_completed").eq("user_id", u.id).eq("activity_date", today).maybeSingle();
-  const x = u as AppUser & { nickname?: string; show_on_leaderboard?: boolean; streak_freezes?: number };
-  const news = await newsFor(db, u.id).catch(() => null);
+  const x = u as AppUser & { nickname?: string; show_on_leaderboard?: boolean; streak_freezes?: number; profession?: string | null; industry?: string | null };
+  const briefing = await newsBriefing(db, u.id).catch(() => []);
   return {
-    news,
+    news: briefing[0] ?? null,
+    briefing,
     user: {
       name: u.display_name ?? "there", nickname: x.nickname ?? null, streak: u.current_streak ?? 0, longest: u.longest_streak ?? 0,
       xp: u.xp ?? 0, freezes: x.streak_freezes ?? 0, timezone: u.timezone, deliveryTime: String(u.delivery_time ?? "09:00").slice(0, 5),
       lessonsPerDay: u.lessons_per_day ?? 1, news: u.news_enabled !== false, nudge: u.nudge_enabled !== false,
       showOnLeaderboard: x.show_on_leaderboard !== false, paused: !!u.paused, onboarded: !!u.onboarded_at,
+      profession: x.profession ?? null, industry: x.industry ?? null,
     },
+    professions: PROFESSIONS.map(({ slug, name }) => ({ slug, name })),
+    industries: INDUSTRIES,
     today: { done: ((act as { lessons_completed: number } | null)?.lessons_completed ?? 0) > 0 },
     fields: CATALOG.map((f) => ({ slug: f.slug, name: f.name, emoji: f.emoji, selected: myFields.has(f.slug) })),
   };
@@ -310,6 +315,8 @@ async function review(db: Db, u: AppUser, ulId: string) {
 // ---- settings ---------------------------------------------------------------------------------
 const SETTINGS: Record<string, (v: unknown) => boolean> = {
   delivery_time: (v) => typeof v === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(v),
+  profession: (v) => v === null || PROFESSIONS.some((p) => p.slug === v),
+  industry: (v) => v === null || INDUSTRIES.some((i) => i.slug === v),
   timezone: (v) => typeof v === "string" && v.length <= 40 && validTimezone(v),
   lessons_per_day: (v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 5,
   news_enabled: (v) => typeof v === "boolean",

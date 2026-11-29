@@ -1,30 +1,58 @@
 import type { Db } from "../db.ts";
 import { esc } from "../bot/tg.ts";
+import { industryField, professionField } from "../config/professions.ts";
 
 export interface NewsCard { headline: string; summary: string | null; why: string | null; url: string; field: string }
 
-/** Most recent checked news (≤ 36h) for one of the user's fields, if they have news switched on. */
-export async function newsFor(db: Db, userId: string): Promise<NewsCard | null> {
-  const { data: u } = await db.from("app_user").select("news_enabled").eq("id", userId).maybeSingle();
-  if ((u as { news_enabled?: boolean } | null)?.news_enabled === false) return null;
-  const { data: follows } = await db.from("user_topic").select("topic_id").eq("user_id", userId);
-  const topicIds = ((follows ?? []) as { topic_id: string }[]).map((f) => f.topic_id);
-  if (!topicIds.length) return null;
-  const { data: tps } = await db.from("topic").select("field").in("id", topicIds);
-  const fields = [...new Set(((tps ?? []) as { field: string }[]).map((t) => t.field))];
-  if (!fields.length) return null;
+interface NewsRow { field: string; news_item_id: string; headline: string; summary: string | null; why_it_matters: string | null; status: string }
+
+async function latestFor(db: Db, fields: string[]): Promise<NewsRow[]> {
+  if (!fields.length) return [];
   const since = new Date(Date.now() - 36 * 3_600_000).toISOString().slice(0, 10);
-  const { data: news } = await db.from("daily_news").select("*").in("field", fields).gte("day", since)
+  const { data } = await db.from("daily_news").select("*").in("field", fields).gte("day", since)
     .in("status", ["approved", "fallback"]).order("day", { ascending: false });
-  const rows = (news ?? []) as { field: string; news_item_id: string; headline: string; summary: string | null; why_it_matters: string | null; status: string }[];
-  // prefer fully checked stories, rotate fields by day so users with many fields see variety
-  rows.sort((a, b) => (a.status === "approved" ? 0 : 1) - (b.status === "approved" ? 0 : 1));
-  const pick = rows[new Date().getUTCDate() % Math.max(1, rows.filter((r) => r.status === rows[0]?.status).length)] ?? rows[0];
-  if (!pick) return null;
-  const { data: item } = await db.from("news_item").select("url").eq("id", pick.news_item_id).maybeSingle();
+  const rows = (data ?? []) as NewsRow[];
+  // checked stories first
+  return rows.sort((a, b) => (a.status === "approved" ? 0 : 1) - (b.status === "approved" ? 0 : 1));
+}
+
+async function card(db: Db, r: NewsRow | undefined): Promise<NewsCard | null> {
+  if (!r) return null;
+  const { data: item } = await db.from("news_item").select("url").eq("id", r.news_item_id).maybeSingle();
   const url = (item as { url?: string } | null)?.url;
   if (!url || !/^https?:\/\//.test(url)) return null;
-  return { headline: pick.headline, summary: pick.summary, why: pick.why_it_matters, url, field: pick.field };
+  return { headline: r.headline, summary: r.summary, why: r.why_it_matters, url, field: r.field };
+}
+
+/**
+ * Today's briefing for one person (news on): one story for their role and one from their industry.
+ * People who haven't told us their role yet get one story from the fields they study.
+ */
+export async function newsBriefing(db: Db, userId: string): Promise<NewsCard[]> {
+  const { data: u } = await db.from("app_user").select("news_enabled, profession, industry").eq("id", userId).maybeSingle();
+  const user = u as { news_enabled?: boolean; profession?: string | null; industry?: string | null } | null;
+  if (user?.news_enabled === false) return [];
+  const out: (NewsCard | null)[] = [];
+  const role = professionField(user?.profession);
+  if (role) out.push(await card(db, (await latestFor(db, [role]))[0]));
+  else {
+    const { data: follows } = await db.from("user_topic").select("topic_id").eq("user_id", userId);
+    const topicIds = ((follows ?? []) as { topic_id: string }[]).map((f) => f.topic_id);
+    if (topicIds.length) {
+      const { data: tps } = await db.from("topic").select("field").in("id", topicIds);
+      const fields = [...new Set(((tps ?? []) as { field: string }[]).map((t) => t.field))];
+      const rows = await latestFor(db, fields);
+      const best = rows.filter((r) => r.status === rows[0]?.status);
+      out.push(await card(db, best[new Date().getUTCDate() % Math.max(1, best.length)]));
+    }
+  }
+  if (user?.industry) out.push(await card(db, (await latestFor(db, [industryField(user.industry)]))[0]));
+  return out.filter((c): c is NewsCard => !!c);
+}
+
+/** First story of the briefing (kept for callers that show a single item). */
+export async function newsFor(db: Db, userId: string): Promise<NewsCard | null> {
+  return (await newsBriefing(db, userId))[0] ?? null;
 }
 
 export function newsHtml(n: NewsCard): string {

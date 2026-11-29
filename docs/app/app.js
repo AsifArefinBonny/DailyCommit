@@ -17,7 +17,7 @@ function h(tag, attrs, ...kids) {
   for (const k of kids.flat()) if (k != null && k !== false) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
   return el;
 }
-const show = (...kids) => { view.replaceChildren(...kids); window.scrollTo(0, 0); };
+const show = (...kids) => { view.replaceChildren(...kids.flat().filter((k) => k != null && k !== false)); window.scrollTo(0, 0); };
 function toast(msg) {
   const t = document.getElementById("toast");
   t.textContent = msg; t.hidden = false;
@@ -94,31 +94,60 @@ async function home() {
   const u = me.user;
   show(
     h("div", { class: "hero" },
-      h("div", {}, `Hi ${u.name} 👋`),
-      h("div", { class: "big" }, `🔥 ${u.streak}`),
-      h("div", {}, u.streak === 1 ? "day streak" : "day streak · best " + u.longest),
-      h("p", {}, me.today.done ? "✅ Today's lesson is done — extra lessons are always welcome." : "Today's 5-minute lesson is waiting.")),
+      h("div", { class: "hero-top" },
+        h("div", {}, h("div", { class: "hi" }, `Hi ${u.name} 👋`),
+          h("div", { class: "sub" }, me.today.done ? "✅ Today's lesson done" : "Today's 5-min lesson is waiting")),
+        h("div", { class: "flame" }, `🔥 ${u.streak}`)),
+      h("div", { class: "hero-stats" },
+        h("span", {}, h("b", {}, u.xp), " XP"), h("span", {}, h("b", {}, u.longest), " best"), h("span", {}, h("b", {}, u.freezes), " ❄️"))),
     h("button", { onclick: () => (location.hash = "#/learn") }, me.today.done ? "▶ Take another lesson" : "▶ Start today's lesson"),
-    h("div", { class: "stats", style: "margin-top:14px" },
-      h("div", { class: "stat" }, h("b", {}, u.xp), h("span", {}, "XP")),
-      h("div", { class: "stat" }, h("b", {}, u.longest), h("span", {}, "best streak")),
-      h("div", { class: "stat" }, h("b", {}, "❄️ " + u.freezes), h("span", {}, "freezes"))),
-    h("div", { class: "row", style: "margin-top:12px" },
-      h("button", { class: "secondary", onclick: () => (location.hash = "#/history") }, "📜 History"),
-      h("button", { class: "secondary", onclick: () => (location.hash = "#/board") }, "🏆 League")),
-    !u.onboarded ? h("div", { class: "card" }, h("b", {}, "One more step"),
-      h("p", { class: "muted" }, "Pick your topics in Settings so your daily lesson and industry news can arrive each morning."),
-      h("button", { onclick: () => (location.hash = "#/settings") }, "⚙️ Pick my topics")) : null,
-    learnAnything(),
-    me.news ? newsCard(me.news) : null);
+    !u.onboarded ? h("div", { class: "card tight" }, h("b", {}, "One more step: "),
+      h("a", { href: "#/settings" }, "pick your topics"), h("span", { class: "muted" }, " so lessons and news arrive each morning.")) : null,
+    !u.profession ? roleCard(me) : null,
+    briefingCard(me.briefing || (me.news ? [me.news] : []), u),
+    learnAnything());
+}
+
+// Ask once: the daily news follows the person's role and industry, not the topics they study.
+function roleCard(me) {
+  const role = h("select", { "aria-label": "Your role" }, h("option", { value: "" }, "Your role…"),
+    me.professions.map((p) => h("option", { value: p.slug }, p.name)));
+  const ind = h("select", { "aria-label": "Your industry" }, h("option", { value: "" }, "Industry (optional)…"),
+    me.industries.map((i) => h("option", { value: i.slug }, i.name)));
+  const save = h("button", { onclick: async () => {
+    if (!role.value) return toast("Pick your role first");
+    save.disabled = true;
+    try { await api("settings", { patch: { profession: role.value, industry: ind.value || null } }); state.me = null; toast("Saved ✓ — your news now follows your work"); home(); }
+    catch (_) { save.disabled = false; toast("Couldn't save — try again"); }
+  } }, "Save");
+  return h("div", { class: "card tight" }, h("b", {}, "📰 Make your daily news relevant"),
+    h("div", { class: "muted" }, "What do you do, and in which industry?"),
+    h("div", { class: "stack" }, role, ind, save));
+}
+
+function briefingCard(items, u) {
+  if (!items.length) {
+    return u.news === false ? null : h("div", { class: "card tight muted" }, "📰 Your briefing arrives each morning with your lesson.");
+  }
+  return h("div", { class: "card tight" },
+    h("div", { class: "card-head" }, h("b", {}, "📰 Today's briefing"), h("a", { href: "#/settings", class: "muted" }, "Change")),
+    items.map((n, i) => {
+      const more = h("div", { class: "news-more", hidden: true },
+        n.summary ? h("div", {}, n.summary) : null,
+        n.why ? h("div", { class: "muted" }, "Why it matters: ", n.why) : null,
+        h("a", { href: n.url, onclick: (e) => { e.preventDefault(); try { tg.openLink(n.url); } catch (_) { window.open(n.url, "_blank", "noopener"); } } }, "Read the source →"));
+      return h("div", { class: "news-item" + (i ? " sep" : "") },
+        h("button", { class: "news-head", "aria-expanded": "false", onclick: (e) => { more.hidden = !more.hidden; e.currentTarget.setAttribute("aria-expanded", String(!more.hidden)); } },
+          h("span", { class: "tag" }, n.field.startsWith("ind-") ? "Industry" : "Your role"), n.headline),
+        more);
+    }));
 }
 
 // "Learn anything": type a topic, two AIs write + check a lesson, the bot pings you when it's ready.
 function learnAnything() {
-  const input = h("input", { type: "text", maxlength: 60, placeholder: "e.g. Kafka consumer groups", "aria-label": "Topic to learn",
-    style: "width:100%;padding:12px;border-radius:12px;border:1px solid var(--bg2);background:var(--bg);color:var(--text);font:inherit" });
-  const status = h("p", { class: "muted", hidden: true });
-  const go = h("button", { style: "margin-top:8px", onclick: async () => {
+  const input = h("input", { type: "text", maxlength: 60, placeholder: "Learn anything… e.g. Kafka consumer groups", "aria-label": "Topic to learn" });
+  const status = h("div", { class: "muted", hidden: true, style: "margin-top:6px" });
+  const go = h("button", { class: "go", "aria-label": "Make me a lesson", onclick: async () => {
     const topic = input.value.trim();
     if (topic.length < 3) return toast("Type a topic first");
     go.disabled = true;
@@ -127,15 +156,14 @@ function learnAnything() {
       status.hidden = false;
       if (r.ok) {
         haptic("success");
-        status.textContent = `🧠 Preparing your lesson on “${r.topic}”. A second AI checks it first, usually a few minutes. The bot will message you when it's ready, and it'll be first in Learn.`;
+        status.textContent = `🧠 Preparing “${r.topic}” — checked by a second AI, usually a few minutes. The bot will ping you.`;
         input.value = "";
       } else status.textContent = r.message;
     } catch (e) { toast(e.message || "Couldn't send — try again"); }
     go.disabled = false;
-  } }, "✨ Make me a lesson");
+  } }, "✨");
   input.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
-  return h("div", { class: "card" }, h("b", {}, "✨ Learn anything"),
-    h("p", { class: "muted" }, "Type any tech topic and AI will write a short lesson on it (3 a day)."), input, go, status);
+  return h("div", { class: "card tight" }, h("div", { class: "inline" }, input, go), status);
 }
 
 function newsCard(n) {
@@ -559,7 +587,11 @@ async function settings() {
     const c = h("button", { class: "chip" + (sel.has(f.slug) ? " on" : ""), onclick: () => { sel.has(f.slug) ? sel.delete(f.slug) : sel.add(f.slug); c.classList.toggle("on"); } }, `${f.emoji} ${f.name}`);
     return c;
   });
+  const pick = (key, list, val, blank) => h("select", { onchange: (e) => save({ [key]: e.target.value || null }) },
+    h("option", { value: "" }, blank), list.map((x) => h("option", { value: x.slug, selected: x.slug === val }, x.name)));
   show(h("h1", {}, "Settings"),
+    h("label", { class: "field" }, "💼 My role", pick("profession", me.professions, u.profession, "Not set")),
+    h("label", { class: "field" }, "🏢 My industry", pick("industry", me.industries, u.industry, "Not set")),
     h("label", { class: "field" }, "Daily lesson time", time),
     h("label", { class: "field" }, "Time zone", tz),
     h("label", { class: "field" }, "Lessons per day", per),

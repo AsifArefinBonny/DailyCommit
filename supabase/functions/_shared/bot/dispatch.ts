@@ -4,7 +4,7 @@ import { line } from "./copy.ts";
 import { type Bot, esc } from "./tg.ts";
 import { cb, newToken } from "./tokens.ts";
 import { logEvent } from "./users.ts";
-import { newsFor, newsHtml } from "../news/serve.ts";
+import { newsBriefing, newsHtml } from "../news/serve.ts";
 import { MINIAPP_URL } from "./setup.ts";
 
 export interface SendOpts {
@@ -52,8 +52,8 @@ export async function runDispatch(db: Db, bot: Bot, opts: SendOpts = {}) {
     const user = u as { display_name: string | null; lessons_per_day: number };
     const t = await newToken(db, d.user_id, "lesson_start", {});
     const extra = user.lessons_per_day > 1 ? `\nYou planned <b>${user.lessons_per_day}</b> lessons today — I'll offer the next one when you finish.` : "";
-    const news = await newsFor(db, d.user_id).catch(() => null);
-    const newsBlock = news ? `\n\n${newsHtml(news)}` : "";
+    const briefing = await newsBriefing(db, d.user_id).catch(() => []);
+    const newsBlock = briefing.map((n) => `\n\n${newsHtml(n)}`).join("");
     const r = await sendOrPause(db, bot, d.user_id, d.chat_id,
       `${line("greeting", { name: esc(user.display_name ?? "there") })}${extra}${newsBlock}`,
       { inline_keyboard: [[{ text: "▶ Start today's lesson", callback_data: cb(t) }]] });

@@ -4,6 +4,7 @@ import { extractJson } from "../ai/json.ts";
 import { log } from "../log.ts";
 import { parseFeed } from "./feed.ts";
 import { queueNewsLesson } from "./lesson.ts";
+import { industryField, newsLabel, professionField } from "../config/professions.ts";
 
 const MAX_AGE_MS = 48 * 3_600_000;
 const CANDIDATES = 12;
@@ -55,7 +56,7 @@ function pickPrompt(field: string, items: Item[]) {
     },
     {
       role: "user" as const,
-      content: `Field: ${field}\n` + items.map((it, i) => `[${i}] ${it.title}\n${it.text.slice(0, 400)}`).join("\n\n"),
+      content: `Audience: ${newsLabel(field)}\n` + items.map((it, i) => `[${i}] ${it.title}\n${it.text.slice(0, 400)}`).join("\n\n"),
     },
   ];
 }
@@ -79,15 +80,27 @@ function checkPrompt(source: Item, draft: { headline: string; summary: string; w
 
 /** Fields worth a briefing today: followed by at least one active user who has news switched on. */
 export async function newsFields(db: Db): Promise<string[]> {
-  const { data: users } = await db.from("app_user").select("id, paused, news_enabled");
-  const ids = ((users ?? []) as { id: string; paused: boolean; news_enabled: boolean | null }[])
-    .filter((u) => !u.paused && u.news_enabled !== false).map((u) => u.id);
-  if (!ids.length) return [];
-  const { data: follows } = await db.from("user_topic").select("topic_id").in("user_id", ids);
-  const topicIds = [...new Set(((follows ?? []) as { topic_id: string }[]).map((f) => f.topic_id))];
-  if (!topicIds.length) return [];
-  const { data: tps } = await db.from("topic").select("field").in("id", topicIds);
-  return [...new Set(((tps ?? []) as { field: string }[]).map((t) => t.field))].sort();
+  const { data: users } = await db.from("app_user").select("id, paused, news_enabled, profession, industry");
+  const active = ((users ?? []) as { id: string; paused: boolean; news_enabled: boolean | null; profession?: string | null; industry?: string | null }[])
+    .filter((u) => !u.paused && u.news_enabled !== false);
+  const out = new Set<string>();
+  const noRole: string[] = [];
+  for (const u of active) {
+    const role = professionField(u.profession);
+    if (role) out.add(role);
+    else noRole.push(u.id);
+    if (u.industry) out.add(industryField(u.industry));
+  }
+  if (noRole.length) {
+    // people who haven't told us their role yet: brief the fields they study
+    const { data: follows } = await db.from("user_topic").select("topic_id").in("user_id", noRole);
+    const topicIds = [...new Set(((follows ?? []) as { topic_id: string }[]).map((f) => f.topic_id))];
+    if (topicIds.length) {
+      const { data: tps } = await db.from("topic").select("field").in("id", topicIds);
+      for (const t of (tps ?? []) as { field: string }[]) if (t.field !== "custom") out.add(t.field);
+    }
+  }
+  return [...out].sort();
 }
 
 /**
@@ -149,7 +162,7 @@ export async function pickDailyNews(
   }).select("id").single();
   const newsId = (saved as { id?: string } | null)?.id;
   // Only fact-checked stories become "What's new" lessons (never fallbacks).
-  if (newsId) await queueNewsLesson(db, field, newsId, draft.headline).catch((e) => log("error", "news lesson queue failed", { field, error: String(e) }));
+  if (newsId && !field.startsWith("ind-")) await queueNewsLesson(db, field, newsId, draft.headline).catch((e) => log("error", "news lesson queue failed", { field, error: String(e) }));
   return "approved";
 }
 

@@ -173,3 +173,33 @@ Deno.test("news lesson: a fallback (unchecked) briefing never becomes a lesson",
   await pickDailyNews(asDb(db), "automation", "2026-11-28", { callAI: ai([PICK(), C({ supported: false, problems: ["x"] })]), now });
   assertEquals(db.rows("ai_job").length, 0);
 });
+
+// ---- news follows the learner's role and industry ---------------------------------------
+import { newsBriefing } from "../_shared/news/serve.ts";
+function profDb() {
+  const day = new Date().toISOString().slice(0, 10);
+  return new FakeDb({
+    app_user: [{ id: "u1", paused: false, news_enabled: true, profession: "qa-engineer", industry: "fintech" }],
+    user_topic: [{ user_id: "u1", topic_id: "t-sec" }],
+    topic: [{ id: "t-sec", field: "security" }],
+    daily_news: [
+      { id: "d1", field: "security", day, news_item_id: "i1", headline: "Bridge exploit", status: "approved" },
+      { id: "d2", field: "qa", day, news_item_id: "i2", headline: "Playwright adds clock API", summary: "S", why_it_matters: "W", status: "approved" },
+      { id: "d3", field: "ind-fintech", day, news_item_id: "i3", headline: "Banks adopt instant payments", status: "approved" },
+    ],
+    news_item: [{ id: "i1", url: "https://e.org/1" }, { id: "i2", url: "https://e.org/2" }, { id: "i3", url: "https://e.org/3" }],
+  });
+}
+Deno.test("news: briefing = my role's story + my industry's story, not my study topics", async () => {
+  const b = await newsBriefing(asDb(profDb()), "u1");
+  assertEquals(b.map((n) => n.headline), ["Playwright adds clock API", "Banks adopt instant payments"]);
+});
+Deno.test("newsFields: role and industry fields are what get briefed", async () => {
+  assertEquals(await newsFields(asDb(profDb())), ["ind-fintech", "qa"]);
+});
+Deno.test("news: industry briefings ask for tech professionals in that industry", async () => {
+  const db = new FakeDb({ news_item: [{ id: "n1", field: "ind-fintech", url: "https://e.org/x", title: "Banks adopt instant payments", text: "Banks roll out instant payments.", published_at: "2026-11-28T10:00:00Z" }] });
+  const seen: AiRequest[] = [];
+  await pickDailyNews(asDb(db), "ind-fintech", "2026-11-28", { callAI: ai([{ ok: false, reason: "no_budget", attempts: [] }], seen), now });
+  assertStringIncludes(seen[0].messages[1].content, "Fintech & Banking industry");
+});
