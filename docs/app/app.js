@@ -271,6 +271,7 @@ async function learn() {
       h("button", { class: "secondary", onclick: () => (location.hash = "#/home") }, "‹ Back home")), learnAnything());
   }
   state.lesson = l;
+  if (l.steps.some((st) => st.diagram || st.content?.diagram_mermaid)) loadMermaid().catch(() => { /* handled per diagram */ });
   renderStep();
 }
 
@@ -286,7 +287,7 @@ function renderStep() {
     h("h1", { class: "ltitle" }, l.title), dots(l)];
   const c = s.content || {};
   if (s.widget === "read") {
-    return show(...head, h("div", { class: "read" }, c.text || ""), diagram(s.diagram),
+    return show(...head, h("div", { class: "read" }, c.text || ""), diagram(s.diagram, true),
       h("button", { style: "margin-top:10px", onclick: async () => { await api("answer", { ul: l.ul, idx: l.currentIdx, answer: null }); l.currentIdx++; renderStep(); } }, "Continue ▶"));
   }
   const body = [h("div", { class: "prompt" }, c.prompt || "")];
@@ -412,16 +413,20 @@ function loadMermaid() {
   });
   return mermaidLoading;
 }
-function diagram(src) {
+// optional: true for diagrams that only illustrate the text (read steps) — on failure they quietly disappear.
+function diagram(src, optional = false) {
   if (!src) return null;
   const box = h("div", { class: "diagram" }, h("span", { class: "muted" }, "Loading diagram…"));
+  const fail = () => (optional ? box.remove() : box.replaceChildren(h("pre", {}, src)));
   const tryRender = async () => {
-    try { await loadMermaid(); } catch (_) { return box.replaceChildren(h("pre", {}, src)); }
+    // a slow or blocked CDN must never leave "Loading diagram…" on screen forever
+    const timeout = new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 15_000));
+    try { await Promise.race([loadMermaid(), timeout]); } catch (_) { return fail(); }
     try {
       window.mermaid.initialize({ startOnLoad: false, securityLevel: "strict", theme: "default" });
       const { svg } = await window.mermaid.render(`m${++mermaidId}`, src);
       box.innerHTML = svg; // mermaid output is sanitized (securityLevel strict)
-    } catch (_) { box.replaceChildren(h("pre", {}, src)); }
+    } catch (_) { fail(); }
   };
   tryRender();
   return box;
@@ -658,7 +663,7 @@ async function review(ul) {
   const parts = [head(r.title, "Review")];
   for (const s of r.steps) {
     const c = s.content || {};
-    if (s.widget === "read") { parts.push(h("div", { class: "card read" }, c.text || ""), diagram(s.diagram)); continue; }
+    if (s.widget === "read") { parts.push(h("div", { class: "card read" }, c.text || ""), diagram(s.diagram, true)); continue; }
     const fake = { widget: s.widget, content: c };
     const ow = s.optionWhys;
     const whyNot = !s.correct && ow ? (Array.isArray(ow) ? ow[s.given] : ow[String(s.given)]) : null;
