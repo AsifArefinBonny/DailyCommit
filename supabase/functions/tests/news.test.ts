@@ -1,6 +1,6 @@
 import { assert, assertEquals, assertFalse, assertStringIncludes } from "@std/assert";
 import { parseFeed } from "../_shared/news/feed.ts";
-import { fetchNews, pickDailyNews } from "../_shared/news/pipeline.ts";
+import { fetchNews, newsFields, pickDailyNews } from "../_shared/news/pipeline.ts";
 import type { AiRequest, AiResult } from "../_shared/ai/router.ts";
 import { asDb, FakeDb } from "./fakes.ts";
 
@@ -103,12 +103,24 @@ Deno.test("pickDailyNews: runs once per field per day", async () => {
   assertEquals(r, "exists");
   assert(db.rows("daily_news").length === 1);
 });
-Deno.test("news prompt asks for short, engaging, source-only summaries", async () => {
+Deno.test("news prompt asks for short, career-relevant, source-only summaries", async () => {
   const db = newsDb();
   const seen: AiRequest[] = [];
   await pickDailyNews(asDb(db), "automation", "2026-11-28", { callAI: ai([{ ok: false, reason: "no_budget", attempts: [] }], seen), now });
   const sys = seen[0].messages[0].content;
-  for (const s of ["most interesting", "plain words", "no hype", "ONLY from", "<= 240"]) assertStringIncludes(sys, s);
+  for (const s of ["career", "skill", "plain words", "no hype", "ONLY from", "<= 160", "<= 70", "ONE sentence"]) assertStringIncludes(sys, s);
+});
+Deno.test("newsFields: only fields followed by an active user with news on", async () => {
+  const db = new FakeDb({
+    app_user: [
+      { id: "a", paused: false, news_enabled: true },
+      { id: "b", paused: false, news_enabled: false },
+      { id: "c", paused: true, news_enabled: true },
+    ],
+    user_topic: [{ user_id: "a", topic_id: "t1" }, { user_id: "b", topic_id: "t2" }, { user_id: "c", topic_id: "t3" }],
+    topic: [{ id: "t1", field: "qa" }, { id: "t2", field: "java" }, { id: "t3", field: "cloud" }],
+  });
+  assertEquals(await newsFields(asDb(db)), ["qa"]);
 });
 
 Deno.test("pickDailyNews: a fallback caused by no capacity is retried later and upgraded", async () => {

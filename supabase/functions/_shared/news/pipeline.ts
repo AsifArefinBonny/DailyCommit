@@ -43,13 +43,14 @@ function pickPrompt(field: string, items: Item[]) {
   return [
     {
       role: "system" as const,
-      content: "You are the editor of a daily tech briefing for software engineers. From the numbered headlines, " +
-        "choose the ONE story that matters most to a working professional in the field (real impact: releases, " +
-        "security issues, major changes, notable research; not ads, listicles or rumours). Summarise it ONLY from " +
-        "the text given — no outside facts, no speculation, no URLs. Write so a busy engineer wants to read it: " +
-        "lead with the most interesting concrete fact, plain words, no hype or clickbait, short sentences. Output ONLY JSON: " +
-        '{"index": number, "headline": string <= 90 chars, "summary": string <= 240 chars (2 short sentences), ' +
-        '"why_it_matters": string <= 140 chars}',
+      content: "You are the editor of a 20-second daily career briefing for tech professionals. From the numbered " +
+        "headlines, choose the ONE story a working professional in this field most needs to know for their career and " +
+        "day-to-day work: a tool/framework release they will use, a security issue they must act on, a skill or practice " +
+        "becoming expected, or a real hiring/industry shift. Skip ads, listicles, opinion pieces, funding gossip and rumours. " +
+        "Summarise it ONLY from the text given — no outside facts, no speculation, no URLs. Use plain words, no hype or clickbait. " +
+        "Output ONLY JSON: " +
+        '{"index": number, "headline": string <= 70 chars, "summary": ONE sentence <= 160 chars with the key concrete fact, ' +
+        '"why_it_matters": string <= 110 chars — what it means for the reader\'s career or work (a skill to learn, a tool to try, a risk to check)}',
     },
     {
       role: "user" as const,
@@ -73,6 +74,19 @@ function checkPrompt(source: Item, draft: { headline: string; summary: string; w
         `Headline: ${draft.headline}\nSummary: ${draft.summary}\nWhy it matters: ${draft.why_it_matters}`,
     },
   ];
+}
+
+/** Fields worth a briefing today: followed by at least one active user who has news switched on. */
+export async function newsFields(db: Db): Promise<string[]> {
+  const { data: users } = await db.from("app_user").select("id, paused, news_enabled");
+  const ids = ((users ?? []) as { id: string; paused: boolean; news_enabled: boolean | null }[])
+    .filter((u) => !u.paused && u.news_enabled !== false).map((u) => u.id);
+  if (!ids.length) return [];
+  const { data: follows } = await db.from("user_topic").select("topic_id").in("user_id", ids);
+  const topicIds = [...new Set(((follows ?? []) as { topic_id: string }[]).map((f) => f.topic_id))];
+  if (!topicIds.length) return [];
+  const { data: tps } = await db.from("topic").select("field").in("id", topicIds);
+  return [...new Set(((tps ?? []) as { field: string }[]).map((t) => t.field))].sort();
 }
 
 /**
@@ -112,8 +126,8 @@ export async function pickDailyNews(
   const j = extractJson(w.text) as { index?: number; headline?: string; summary?: string; why_it_matters?: string } | null;
   const idx = Number(j?.index);
   const ok = j && Number.isInteger(idx) && idx >= 0 && idx < items.length &&
-    typeof j.headline === "string" && j.headline.length <= 120 && typeof j.summary === "string" && j.summary.length <= 400 &&
-    typeof j.why_it_matters === "string" && j.why_it_matters.length <= 200 &&
+    typeof j.headline === "string" && j.headline.length <= 90 && typeof j.summary === "string" && j.summary.length <= 220 &&
+    typeof j.why_it_matters === "string" && j.why_it_matters.length <= 150 &&
     !URL_RE.test(`${j.headline} ${j.summary} ${j.why_it_matters}`);
   if (!ok) return fallback("invalid pick");
   const draft = { headline: j!.headline!, summary: j!.summary!, why_it_matters: j!.why_it_matters! };

@@ -317,7 +317,7 @@ async function settings(db: Db, u: AppUser, patch: unknown) {
 
 async function topics(db: Db, u: AppUser, fields: unknown, timezone?: unknown) {
   const valid = new Set(CATALOG.map((f) => f.slug));
-  if (!Array.isArray(fields) || fields.length === 0 || fields.length > 10 || !fields.every((f) => valid.has(String(f)))) {
+  if (!Array.isArray(fields) || fields.length === 0 || fields.length > 20 || !fields.every((f) => valid.has(String(f)))) {
     throw new HttpError(400, "invalid fields");
   }
   const { data } = await db.from("topic").select("id").eq("status", "active").in("field", fields as string[]);

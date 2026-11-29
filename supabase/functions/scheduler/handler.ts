@@ -10,7 +10,7 @@ import { runCustomReady, runDispatch, runNudge } from "../_shared/bot/dispatch.t
 import { setupBot } from "../_shared/bot/setup.ts";
 import { runRivals } from "../_shared/miniapp/rivals.ts";
 import { runAiTester, runQualityCheck } from "../_shared/miniapp/quality.ts";
-import { fetchNews, pickDailyNews } from "../_shared/news/pipeline.ts";
+import { fetchNews, newsFields, pickDailyNews } from "../_shared/news/pipeline.ts";
 import { CATALOG } from "../_shared/config/catalog.ts";
 import { getEnv } from "../_shared/env.ts";
 import { planBankJobs } from "../_shared/lesson/planner.ts";
@@ -132,9 +132,10 @@ export async function handleScheduler(req: Request, deps: SchedulerDeps): Promis
       case "news-pick": {
         const day = new Date(now()).toISOString().slice(0, 10);
         const out: Record<string, string> = {};
-        for (const f of CATALOG) {
+        // only fields someone actually reads (keeps free AI calls proportional to users)
+        for (const field of await newsFields(db)) {
           if (deadlineLeft(start0) < 15_000) break;
-          out[f.slug] = await pickDailyNews(db, f.slug, day);
+          out[field] = await pickDailyNews(db, field, day);
         }
         return { status: "ok", detail: out };
       }

@@ -9,10 +9,11 @@ const allTopics = CATALOG.flatMap((f) => f.topics);
 Deno.test("catalog: topic slugs unique", () => {
   assertEquals(new Set(allTopics.map((t) => t.slug)).size, allTopics.length);
 });
-Deno.test("catalog: the 10 required fields, each with >= 3 topics", () => {
+Deno.test("catalog: the 18 fields, each with >= 3 topics", () => {
   assertEquals(
     CATALOG.map((f) => f.slug).sort(),
-    ["ai", "automation", "career", "cs", "data", "devops", "javascript", "python", "qa", "security"],
+    ["ai", "automation", "backend", "career", "cloud", "cs", "data", "design", "devops", "frontend", "java",
+      "javascript", "mobile", "product", "python", "qa", "security", "system-design"],
   );
   for (const f of CATALOG) assert(f.topics.length >= 3, `${f.slug} has ${f.topics.length} topics`);
 });
@@ -83,8 +84,9 @@ Deno.test("catalog: slugs are kebab-case", () => {
     for (const t of f.topics) assert(/^[a-z0-9]+(-[a-z0-9]+)*$/.test(t.slug), t.slug);
   }
 });
-Deno.test("catalog: ~30-40 topics total (bank budget assumption)", () => {
-  assert(allTopics.length >= 30 && allTopics.length <= 40, String(allTopics.length));
+// The bank planner only writes lessons for topics someone follows, so catalog size doesn't drive AI spend.
+Deno.test("catalog: 50-80 topics total", () => {
+  assert(allTopics.length >= 50 && allTopics.length <= 80, String(allTopics.length));
 });
 Deno.test("providers: https base URLs and key env names are known secrets", () => {
   for (const p of PROVIDERS) {

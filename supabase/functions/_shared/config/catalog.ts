@@ -36,6 +36,13 @@ export const CATALOG: Field[] = [
         "HTTP status codes", "idempotency", "contract testing", "authentication tokens",
         "pagination edge cases", "schema validation", "rate limiting",
       ] },
+      { slug: "security-testing", name: "Security Testing for QA", concepts: [
+        "testing input validation", "auth bypass checks", "OWASP ZAP basics", "session handling tests",
+        "IDOR checks", "security bug severity",
+      ] },
+      { slug: "accessibility-testing", name: "Accessibility Testing", concepts: [
+        "WCAG levels", "keyboard-only testing", "screen reader checks", "axe automated scans", "contrast checks",
+      ] },
       { slug: "performance-testing", name: "Performance Testing", concepts: [
         "load vs stress vs soak", "percentile latency", "throughput", "think time",
         "bottleneck analysis", "baseline comparison",
@@ -81,6 +88,10 @@ export const CATALOG: Field[] = [
       { slug: "git", name: "Git Workflows", concepts: [
         "branching strategies", "rebase vs merge", "pull requests", "resolving conflicts",
         "bisect", "tags and releases",
+      ] },
+      { slug: "kubernetes", name: "Kubernetes Basics", concepts: [
+        "pods and deployments", "services", "config maps and secrets", "liveness and readiness probes",
+        "rolling updates", "kubectl debugging",
       ] },
       { slug: "observability", name: "Monitoring & Observability", concepts: [
         "logs metrics traces", "SLIs and SLOs", "alert fatigue", "dashboards",
@@ -207,6 +218,151 @@ export const CATALOG: Field[] = [
       { slug: "secrets", name: "Secrets & Supply Chain", concepts: [
         "secret scanning", "key rotation", "environment secrets", "dependency pinning",
         "SBOM", "signed releases",
+      ] },
+    ],
+  },
+  {
+    slug: "frontend",
+    name: "Frontend & Web",
+    emoji: "🎨",
+    topics: [
+      { slug: "html-css", name: "HTML & CSS Layout", concepts: [
+        "semantic HTML", "flexbox", "CSS grid", "the box model", "responsive design", "specificity and the cascade",
+      ] },
+      { slug: "react", name: "React", weight: 1.5, concepts: [
+        "components and props", "state and re-renders", "useEffect pitfalls", "keys in lists",
+        "controlled inputs", "lifting state up", "memoization",
+      ] },
+      { slug: "web-accessibility", name: "Web Accessibility", concepts: [
+        "alt text", "keyboard navigation", "ARIA roles", "color contrast", "focus management", "screen reader testing",
+      ] },
+      { slug: "web-performance", name: "Web Performance", concepts: [
+        "Core Web Vitals", "lazy loading", "caching headers", "bundle size", "render-blocking resources", "image optimisation",
+      ] },
+    ],
+  },
+  {
+    slug: "backend",
+    name: "Backend & APIs",
+    emoji: "🧩",
+    topics: [
+      { slug: "rest-design", name: "REST API Design", weight: 1.5, concepts: [
+        "resource naming", "HTTP methods and safety", "status code choice", "versioning", "pagination", "error responses",
+      ] },
+      { slug: "caching", name: "Caching", concepts: [
+        "cache-aside", "TTL and invalidation", "cache stampede", "CDN caching", "write-through vs write-back",
+      ] },
+      { slug: "messaging", name: "Queues & Events", concepts: [
+        "message queues", "at-least-once delivery", "idempotent consumers", "dead-letter queues",
+        "pub/sub", "ordering guarantees",
+      ] },
+      { slug: "graphql-grpc", name: "GraphQL & gRPC", concepts: [
+        "GraphQL queries and mutations", "N+1 in resolvers", "schema-first design", "protobuf", "gRPC streaming",
+      ] },
+    ],
+  },
+  {
+    slug: "java",
+    name: "Java",
+    emoji: "☕",
+    topics: [
+      { slug: "java-basics", name: "Java Fundamentals", weight: 1.5, concepts: [
+        "classes and interfaces", "equals and hashCode", "collections", "exceptions", "generics", "immutability",
+      ] },
+      { slug: "java-testing", name: "JUnit & TestNG", concepts: [
+        "JUnit 5 lifecycle", "assertions", "parameterized tests", "Mockito mocks", "TestNG groups", "test isolation",
+      ] },
+      { slug: "java-modern", name: "Modern Java", concepts: [
+        "streams", "lambdas", "Optional", "records", "virtual threads", "switch expressions",
+      ] },
+    ],
+  },
+  {
+    slug: "mobile",
+    name: "Mobile Development",
+    emoji: "📱",
+    topics: [
+      { slug: "android", name: "Android Basics", concepts: [
+        "activity lifecycle", "Jetpack Compose", "permissions", "ViewModel", "Gradle builds",
+      ] },
+      { slug: "ios", name: "iOS Basics", concepts: [
+        "SwiftUI views", "app lifecycle", "optionals in Swift", "TestFlight", "App Store review",
+      ] },
+      { slug: "cross-platform", name: "Flutter & React Native", concepts: [
+        "widgets vs components", "hot reload", "native bridges", "platform differences", "state management",
+      ] },
+    ],
+  },
+  {
+    slug: "cloud",
+    name: "Cloud",
+    emoji: "☁️",
+    topics: [
+      { slug: "cloud-basics", name: "Cloud Fundamentals", weight: 1.5, concepts: [
+        "regions and availability zones", "IaaS vs PaaS vs SaaS", "shared responsibility", "autoscaling",
+        "object storage", "pay-as-you-go cost traps",
+      ] },
+      { slug: "aws-core", name: "AWS Core Services", concepts: [
+        "EC2 instances", "S3 buckets", "IAM roles and policies", "Lambda", "VPC basics", "CloudWatch",
+      ] },
+      { slug: "iac", name: "Infrastructure as Code", concepts: [
+        "Terraform state", "plan vs apply", "modules", "drift", "immutable infrastructure",
+      ] },
+      { slug: "serverless", name: "Serverless", concepts: [
+        "cold starts", "event triggers", "function timeouts", "statelessness", "managed queues",
+      ] },
+    ],
+  },
+  {
+    slug: "system-design",
+    name: "System Design",
+    emoji: "🏗️",
+    topics: [
+      { slug: "scalability", name: "Scalability Basics", weight: 1.5, concepts: [
+        "vertical vs horizontal scaling", "load balancers", "stateless services", "database replication",
+        "sharding", "back-pressure",
+      ] },
+      { slug: "reliability", name: "Reliability & Resilience", concepts: [
+        "SLIs SLOs and SLAs", "retries with backoff", "circuit breakers", "timeouts", "graceful degradation",
+        "single points of failure",
+      ] },
+      { slug: "design-interviews", name: "System Design Interviews", concepts: [
+        "clarifying requirements", "back-of-envelope estimates", "designing a URL shortener",
+        "designing a news feed", "trade-off discussion",
+      ] },
+    ],
+  },
+  {
+    slug: "product",
+    name: "Agile & Product",
+    emoji: "📋",
+    topics: [
+      { slug: "agile-scrum", name: "Agile & Scrum", weight: 1.5, concepts: [
+        "sprint ceremonies", "user stories", "acceptance criteria", "definition of done", "story points",
+        "retrospectives",
+      ] },
+      { slug: "product-thinking", name: "Product Thinking", concepts: [
+        "user problems vs features", "MVP", "success metrics", "A/B testing basics", "prioritisation frameworks",
+      ] },
+      { slug: "requirements", name: "Requirements & Specs", concepts: [
+        "ambiguity in requirements", "Given-When-Then", "non-functional requirements", "edge cases in specs",
+        "traceability",
+      ] },
+    ],
+  },
+  {
+    slug: "design",
+    name: "UI/UX Design",
+    emoji: "✏️",
+    topics: [
+      { slug: "ux-basics", name: "UX Fundamentals", concepts: [
+        "usability heuristics", "user flows", "affordances", "cognitive load", "error prevention",
+      ] },
+      { slug: "ui-design", name: "UI Design", concepts: [
+        "visual hierarchy", "spacing and grids", "typography basics", "design systems", "consistency",
+      ] },
+      { slug: "ux-research", name: "User Research & Usability Testing", concepts: [
+        "user interviews", "usability test tasks", "think-aloud", "personas", "synthesising findings",
       ] },
     ],
   },
