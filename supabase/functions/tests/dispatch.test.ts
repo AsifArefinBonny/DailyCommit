@@ -61,6 +61,26 @@ Deno.test("custom-ready: requester is told once when their custom lesson is appr
   assertStringIncludes(sends.find((s) => s.chatId === 12)!.text!, "couldn't");
 });
 
+Deno.test("custom-ready: a rejected first draft is retried once with a 'still working' note, then a kind final message", async () => {
+  const w = world();
+  w.db.tables.ai_job = [
+    { id: "j1", kind: "custom_lesson", state: "rejected", requested_by: "u1", custom_topic_text: "Docker", topic_id: "T1", lesson_id: null, notified_at: null },
+  ];
+  await runCustomReady(asDb(w.db), w.bot);
+  const retry = w.db.rows("ai_job").find((j) => j.id !== "j1")!;
+  assertEquals(retry.state, "write");
+  assertEquals(retry.topic_id, "T1");
+  assertEquals(retry.requested_by, "u1");
+  assertStringIncludes(w.bot.log.at(-1)!.text!, "Still working");
+  assert(!w.bot.log.at(-1)!.text!.includes("rephras"));
+  // the retry fails too → final message, no third job
+  retry.state = "failed";
+  retry.notified_at = null;
+  await runCustomReady(asDb(w.db), w.bot);
+  assertEquals(w.db.rows("ai_job").length, 2);
+  assertStringIncludes(w.bot.log.at(-1)!.text!, "ask again tomorrow");
+});
+
 Deno.test("dispatch: news is added to the daily card for users with news on, with the feed's real link", async () => {
   const w = world();
   const today = new Date().toISOString().slice(0, 10);

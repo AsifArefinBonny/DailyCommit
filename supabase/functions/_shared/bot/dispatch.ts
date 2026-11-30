@@ -84,11 +84,21 @@ export async function runNudge(db: Db, bot: Bot, opts: SendOpts = {}) {
   return out;
 }
 
+/** A custom request gets this many drafts (first + retries) before we give up for the day. */
+const CUSTOM_MAX_TRIES = 2;
+async function customTries(db: Db, topicId: string): Promise<number> {
+  const { data } = await db.from("ai_job").select("id").eq("kind", "custom_lesson").eq("topic_id", topicId);
+  return (data ?? []).length;
+}
+
 /** Tell users when the custom lesson they asked for is ready (or couldn't be made). */
 export async function runCustomReady(db: Db, bot: Bot) {
   const { data } = await db.from("ai_job").select("*").eq("kind", "custom_lesson")
     .in("state", ["done", "rejected", "failed"]).is("notified_at", null);
-  const jobs = (data ?? []) as { id: string; state: string; requested_by: string | null; custom_topic_text: string; lesson_id: string | null }[];
+  const jobs = (data ?? []) as {
+    id: string; state: string; requested_by: string | null; custom_topic_text: string; lesson_id: string | null;
+    topic_id: string | null; level?: string | null;
+  }[];
   let sent = 0;
   for (const j of jobs) {
     await db.from("ai_job").update({ notified_at: new Date().toISOString() }).eq("id", j.id);
@@ -101,10 +111,20 @@ export async function runCustomReady(db: Db, bot: Bot) {
       await sendOrPause(db, bot, j.requested_by, user.chat_id,
         `✨ Your lesson on <b>${esc(j.custom_topic_text)}</b> is ready — checked by two AIs.`,
         { inline_keyboard: [[{ text: "▶ Start it here", callback_data: cb(t) }, { text: "📱 Open in app", web_app: { url: `${MINIAPP_URL}#/learn` } }]] });
+    } else if (j.topic_id && await customTries(db, j.topic_id) < CUSTOM_MAX_TRIES) {
+      // a draft failing review is our problem, not the learner's wording: quietly write a fresh one
+      await db.from("ai_job").insert({
+        kind: "custom_lesson", topic_id: j.topic_id, level: j.level ?? "intermediate", requested_by: j.requested_by,
+        custom_topic_text: j.custom_topic_text, state: "write", priority: 10, attempts: 0,
+      });
+      await sendOrPause(db, bot, j.requested_by, user.chat_id,
+        `⏳ Still working on <b>${esc(j.custom_topic_text)}</b> — my first draft didn't pass the two-AI quality check, ` +
+          `so I'm writing a better one. I'll message you here when it's ready.`, undefined);
     } else {
       await sendOrPause(db, bot, j.requested_by, user.chat_id,
-        `😕 I couldn't produce a lesson on <b>${esc(j.custom_topic_text)}</b> that passed my quality check. ` +
-          `Try rephrasing it a bit more specifically with /learn.`, undefined);
+        `😕 I couldn't get a lesson on <b>${esc(j.custom_topic_text)}</b> past my quality check today, and I'd rather ` +
+          `not send you a shaky one. Please ask again tomorrow (/learn ${esc(j.custom_topic_text)}) — ` +
+          `meanwhile your daily lessons keep coming.`, undefined);
     }
     sent++;
   }

@@ -129,7 +129,7 @@ function renderHome(me) {
         h("span", {}, h("b", {}, u.xp), " XP"), h("span", {}, h("b", {}, u.longest), " best"), h("span", {}, h("b", {}, u.freezes), " ❄️"))),
     h("button", { onclick: () => (location.hash = "#/learn") }, me.today.done ? "▶ Take another lesson" : "▶ Start today's lesson"),
     !u.profession ? roleCard(me) : null,
-    briefingCard(me.briefing || (me.news ? [me.news] : []), u),
+    briefingCard(me.briefing || (me.news ? [me.news] : []), u, me),
     learnAnything());
 }
 
@@ -205,7 +205,12 @@ function roleCard(me) {
     h("div", { class: "stack" }, role, ind, save));
 }
 
-function briefingCard(items, u) {
+function briefingCard(items, u, me = {}) {
+  // label each story with the learner's actual role / industry, so it's clear why it's there
+  const nameOf = (list, slug) => ((list || []).find((x) => x.slug === slug) || {}).name;
+  const label = (n) => n.field.startsWith("ind-")
+    ? "🏢 " + (nameOf(me.industries, u.industry) || "Your industry")
+    : "💼 " + (nameOf(me.professions, u.profession) || "Your field");
   if (!items.length) {
     return u.news === false ? null : h("div", { class: "card tight muted" }, "📰 Your briefing arrives each morning with your lesson.");
   }
@@ -218,7 +223,7 @@ function briefingCard(items, u) {
         h("a", { href: n.url, onclick: (e) => { e.preventDefault(); try { tg.openLink(n.url); } catch (_) { window.open(n.url, "_blank", "noopener"); } } }, "Read the source →"));
       return h("div", { class: "news-item" + (i ? " sep" : "") },
         h("button", { class: "news-head", "aria-expanded": "false", onclick: (e) => { more.hidden = !more.hidden; e.currentTarget.setAttribute("aria-expanded", String(!more.hidden)); } },
-          h("span", { class: "tag" }, n.field.startsWith("ind-") ? "Industry" : "Your role"), n.headline),
+          h("span", { class: "tag" }, label(n)), h("span", { class: "hl" }, n.headline)),
         more);
     }));
 }

@@ -11,9 +11,9 @@ const CANDIDATES = 12;
 const URL_RE = /https?:\/\//i;
 
 /** Pulls every active feed; stores new items (≤ 48h old) once per URL. A broken feed never stops the others. */
-const FEED_CONCURRENCY = 6;
+const RETRY_503_MS = 2_000;
 
-export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date } = {}) {
+export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date; retryMs?: number } = {}) {
   const f = deps.fetch ?? fetch;
   const now = deps.now ?? new Date();
   const { data } = await db.from("news_source").select("*").eq("active", true);
@@ -25,7 +25,13 @@ export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date
       const t = setTimeout(() => ctrl.abort(), 10_000);
       let body: string;
       try {
-        const res = await f(s.url, { signal: ctrl.signal, headers: { "user-agent": "DailyCommitBot/1.0 (+https://t.me/MyDailyCommitBot)" } });
+        const get = () => f(s.url, { signal: ctrl.signal, headers: { "user-agent": "DailyCommitBot/1.0 (+https://t.me/MyDailyCommitBot)" } });
+        let res = await get();
+        if (res.status === 503 || res.status === 429) {
+          await res.body?.cancel();
+          await new Promise((r) => setTimeout(r, deps.retryMs ?? RETRY_503_MS));
+          res = await get();
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         body = (await res.text()).slice(0, 2_000_000);
       } finally {
@@ -47,10 +53,16 @@ export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date
       log("warn", "news source failed", { source: s.id, error: String(e).slice(0, 200) });
     }
   };
-  // a few feeds at a time: fast, but polite to the feed hosts
-  for (let i = 0; i < sources.length; i += FEED_CONCURRENCY) {
-    await Promise.all(sources.slice(i, i + FEED_CONCURRENCY).map(one));
+  // one feed at a time per host (Google News answers parallel requests with 503), hosts in parallel
+  const byHost = new Map<string, typeof sources>();
+  for (const s of sources) {
+    let host = "";
+    try { host = new URL(s.url).host; } catch { /* bad url: own queue */ }
+    byHost.set(host, [...(byHost.get(host) ?? []), s]);
   }
+  await Promise.all([...byHost.values()].map(async (list) => {
+    for (const s of list) await one(s);
+  }));
   return { added, failed };
 }
 

@@ -10,7 +10,7 @@ import { industryCard, onFields, onIndustry, onPrefs, onRole, onRoutine, onTime,
 import { newsFor, newsHtml } from "../news/serve.ts";
 import { type Ctx, finish, onAnswer, onNext, onRate, startLesson } from "./session.ts";
 import { type Bot, esc } from "./tg.ts";
-import { cb, newToken, parseCb, readToken } from "./tokens.ts";
+import { cb, consumeToken, newToken, parseCb, readToken } from "./tokens.ts";
 import { type AppUser, ensureUser, type TgFrom } from "./users.ts";
 
 export interface Update {
@@ -131,7 +131,34 @@ async function onMessage(ctx: Ctx, user: AppUser, isNew: boolean, m: NonNullable
     if (state.kind === "tz") return onTzText(ctx, user, state.payload, text);
   }
   if (!user.onboarded_at) return roleCard(ctx, user);
+  if (text.length >= 3 && !photo) return askOffer(ctx, user, text);
   return ctx.bot.send(ctx.chatId, `I'm a lesson bot, so I work best with buttons. 🙂\n\n${HELP}`);
+}
+
+const RECENT_LESSON_MS = 3 * 3_600_000;
+
+/**
+ * A typed question (e.g. a follow-up after a lesson) becomes an offer of a short, two-AI-checked
+ * lesson on it — we never answer with unchecked AI text. After a recent lesson we also offer to go
+ * deeper on that lesson's topic, since "what is X here?" usually means that.
+ */
+async function askOffer(ctx: Ctx, user: AppUser, text: string) {
+  const since = new Date(Date.now() - RECENT_LESSON_MS).toISOString();
+  const { data: last } = await ctx.db.from("user_lesson").select("lesson_id")
+    .eq("user_id", user.id).gte("started_at", since).order("started_at", { ascending: false }).limit(1).maybeSingle();
+  const lessonId = (last as { lesson_id?: string } | null)?.lesson_id;
+  const { data: l } = lessonId
+    ? await ctx.db.from("lesson").select("title").eq("id", lessonId).maybeSingle()
+    : { data: null };
+  const title = ((l as { title?: string } | null)?.title ?? "").trim();
+  const q = text.replace(/\s+/g, " ").trim().slice(0, 60);
+  const t = await newToken(ctx.db, user.id, "ask_custom", { q, deeper: title ? `${title} — in depth`.slice(0, 60) : null });
+  const rows = [[{ text: `📘 Lesson on: ${q.length > 34 ? q.slice(0, 33) + "…" : q}`, callback_data: cb(t, "q") }]];
+  if (title) rows.push([{ text: `🔎 Go deeper on “${title.length > 30 ? title.slice(0, 29) + "…" : title}”`, callback_data: cb(t, "deeper") }]);
+  await ctx.bot.send(ctx.chatId,
+    "🙋 Good question! I don't chat freely (so I never hand you unchecked AI answers), but I can write you a short " +
+      "lesson on it — checked by a second AI — usually ready in a few minutes.",
+    { inline_keyboard: rows });
 }
 
 async function greet(ctx: Ctx, user: AppUser) {
@@ -187,5 +214,12 @@ async function route(
     case "fb_type": return onFeedbackType(ctx, user, tok, a);
     case "settings": ctx.messageId = undefined; return onSettings(ctx, user, tok, a);
     case "delete_confirm": return onDeleteConfirm(ctx, user, a);
+    case "ask_custom": {
+      const topic = a === "deeper" ? tok.payload.deeper : tok.payload.q;
+      if (typeof topic !== "string" || !topic) return;
+      if (!await consumeToken(ctx.db, tok.token)) return; // double tap: one request only
+      ctx.messageId = undefined;
+      return customLesson(ctx, user, topic);
+    }
   }
 }

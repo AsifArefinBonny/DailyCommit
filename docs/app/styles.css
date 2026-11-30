@@ -107,7 +107,8 @@ select, input[type=text] { font: inherit; padding: 8px 10px; border-radius: 10px
 .card-head a, .card a { color: var(--link); text-decoration: none; }
 .news-item.sep { border-top: 1px solid var(--bg); }
 .news-head { background: none; color: var(--text); text-align: left; font-weight: 600; padding: 8px 0; border-radius: 0; line-height: 1.35; }
-.news-head .tag { display: inline-block; font-size: 11px; font-weight: 600; color: var(--brand2); margin-right: 6px; text-transform: uppercase; letter-spacing: .3px; }
+.news-head .tag { display: block; font-size: 11px; font-weight: 600; color: var(--brand2); margin-bottom: 2px; letter-spacing: .2px; }
+.news-head .hl { display: block; }
 .news-more { padding: 0 0 8px; font-size: 14px; display: grid; gap: 4px; }
 .news-more[hidden] { display: none; }
 .stack { display: grid; gap: 6px; margin-top: 8px; }

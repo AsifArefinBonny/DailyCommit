@@ -41,6 +41,29 @@ Deno.test("fetchNews: stores recent items once per URL; old ones skipped; failin
   assertEquals(r1.failed, 1);
 });
 
+Deno.test("fetchNews: one request at a time per host; a 503 is retried once", async () => {
+  const db = new FakeDb({ news_source: [
+    { id: "g1", field: "qa", name: "G1", url: "https://news.test/a1", active: true },
+    { id: "g2", field: "qa", name: "G2", url: "https://news.test/a2", active: true },
+    { id: "g3", field: "qa", name: "G3", url: "https://news.test/a3", active: true },
+  ] });
+  let inFlight = 0, maxInFlight = 0, calls = 0;
+  const f = async (u: string | URL | Request) => {
+    calls++;
+    inFlight++;
+    maxInFlight = Math.max(maxInFlight, inFlight);
+    await new Promise((r) => setTimeout(r, 5));
+    inFlight--;
+    // the first call to a1 is "busy"
+    if (String(u).endsWith("a1") && calls === 1) return new Response("busy", { status: 503 });
+    return new Response(rss);
+  };
+  const r = await fetchNews(asDb(db), { fetch: f, now, retryMs: 1 });
+  assertEquals(maxInFlight, 1);
+  assertEquals(r.failed, 0);
+  assertEquals(calls, 4);
+});
+
 function newsDb() {
   return new FakeDb({ news_item: [
     { id: "n1", field: "automation", url: "https://example.com/pw2", title: "Playwright 2.0 adds AI test generation", text: "Playwright 2.0 ships an AI-assisted test generator and faster tracing.", published_at: "2026-11-28T10:00:00Z" },

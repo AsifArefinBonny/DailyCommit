@@ -4,7 +4,7 @@ import { extractJson } from "../ai/json.ts";
 import { familyOf } from "../config/providers.ts";
 import { log } from "../log.ts";
 import { interactiveSteps, type LessonDraft, LessonDraftSchema, type ReviewResult, ReviewResultSchema, type Step } from "./schema.ts";
-import { answersMatch, keyOf } from "./grade.ts";
+import { answersMatch, keyOf, normalizeAnswer } from "./grade.ts";
 import { reviewerPrompt, revisePrompt, writerPrompt } from "./prompts.ts";
 
 export type JobState = "write" | "review" | "revise" | "rereview" | "done" | "rejected" | "failed";
@@ -195,13 +195,22 @@ function parseLesson(text: string): { ok: true; value: LessonDraft } | { ok: fal
   return { ok: true, value: r.data };
 }
 
+/** Reviewers sometimes answer with the option's text instead of its index; map it back so a correct lesson isn't rejected. */
+function optionIndexOf(step: unknown, given: unknown): unknown {
+  const opts = (step as { options?: unknown }).options;
+  if (typeof given !== "string" || !Array.isArray(opts) || /^\s*\d+\s*$/.test(given)) return given;
+  const want = normalizeAnswer(given);
+  const i = opts.findIndex((o) => normalizeAnswer(o) === want);
+  return i >= 0 ? i : given;
+}
+
 /** Zero-based indices into the lesson's steps where the reviewer's answer differs from the key. */
 export function mismatchesOf(l: LessonDraft, review: ReviewResult): number[] {
   const interactive = l.steps.map((s, idx) => ({ s, idx })).filter(({ s }) => s.widget !== "read");
   // Wrong answer count: the reviewer misread the lesson, so treat every question as disputed.
   if (review.answers.length !== interactiveSteps(l).length) return interactive.map(({ idx }) => idx);
   return interactive
-    .filter(({ s }, k) => !answersMatch(s.widget, keyOf(s as never), review.answers[k]))
+    .filter(({ s }, k) => !answersMatch(s.widget, keyOf(s as never), optionIndexOf(s, review.answers[k])))
     .map(({ idx }) => idx);
 }
 

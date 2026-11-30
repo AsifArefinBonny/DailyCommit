@@ -343,3 +343,32 @@ Deno.test("perf: last_seen is still refreshed when it's stale, and name/chat cha
   await ensureUser(asDb(db), { id: 5001, first_name: "Asif B" }, 5001);
   assertEquals(db.rows("app_user")[0].display_name, "Asif B");
 });
+
+Deno.test("bot: a typed question offers a checked lesson on it (and 'go deeper' after a recent lesson); one tap queues one", async () => {
+  const w = world();
+  await onboard(w);
+  const d = { db: asDb(w.db), bot: w.bot };
+  await handleUpdate(d, tap(ME, w.bot.button("Start")));
+  await handleUpdate(d, msg(ME, "So what is the temperature here? Is it a setting?"));
+  const offer = w.bot.log.at(-1)!;
+  assert(!offer.text!.includes("work best with buttons"));
+  const labels = w.bot.buttons(offer).map((b) => b.text);
+  assert(labels.some((t) => t.startsWith("📘 Lesson on: So what is the temperature")));
+  assert(labels.some((t) => t.includes("Go deeper on")));
+  const deeper = w.bot.buttons(offer).find((b) => b.text.includes("Go deeper"))!.data!;
+  await handleUpdate(d, tap(ME, deeper));
+  await handleUpdate(d, tap(ME, deeper)); // double tap
+  const jobs = w.db.rows("ai_job").filter((j) => j.kind === "custom_lesson");
+  assertEquals(jobs.length, 1);
+  assert(String(jobs[0].custom_topic_text).includes("in depth"));
+  assertStringIncludes(w.bot.log.filter((l) => l.kind === "send").at(-1)!.text!, "preparing your lesson");
+});
+
+Deno.test("bot: a typed question with no recent lesson offers just the lesson on it", async () => {
+  const w = world();
+  await onboard(w);
+  await handleUpdate({ db: asDb(w.db), bot: w.bot }, msg(ME, "how do flaky tests happen"));
+  const labels = w.bot.buttons(w.bot.log.at(-1)!).map((b) => b.text);
+  assertEquals(labels.length, 1);
+  assert(labels[0].includes("how do flaky tests happen"));
+});

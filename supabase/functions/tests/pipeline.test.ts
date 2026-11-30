@@ -241,3 +241,20 @@ Deno.test("pipeline: a news lesson is written and reviewed strictly from the fac
   assertEquals(seen[0].bucket, "bank");
   assertEquals(job(db).state, "done");
 });
+
+Deno.test("mismatchesOf: a reviewer answering with the option's text (not its index) still matches", async () => {
+  const { mismatchesOf } = await import("../_shared/lesson/pipeline.ts");
+  const lesson = {
+    steps: [
+      { widget: "read", text: "x" },
+      { widget: "mcq", prompt: "p", options: ["a", "b"], answer: 0 },
+      { widget: "fill_blank", prompt: "use ___", options: ["myapp:1.4.2", "myapp:stable"], answer: 0 },
+    ],
+  };
+  // deno-lint-ignore no-explicit-any
+  const r = (answers: unknown[]) => mismatchesOf(lesson as any, { answers } as any);
+  assertEquals(r([0, "myapp:1.4.2"]), []);
+  assertEquals(r([0, " MyApp:1.4.2 "]), []);
+  assertEquals(r([0, "myapp:stable"]), [2]);
+  assertEquals(r(["1", 0]), [1]);
+});
