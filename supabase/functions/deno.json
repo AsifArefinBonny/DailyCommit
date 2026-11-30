@@ -1,7 +1,7 @@
 {
   "imports": {
     "zod": "npm:zod@3.23.8",
-    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.45.4",
+    "@supabase/postgrest-js": "npm:@supabase/postgrest-js@1.16.1",
     "@std/assert": "jsr:@std/assert@1.0.8"
   },
   "tasks": {

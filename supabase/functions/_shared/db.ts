@@ -1,7 +1,10 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+// Only the query client (from/rpc): supabase-js would also load realtime, auth, storage and
+// Node polyfills, which made every cold start ~0.5 s slower for features we never use.
+import { PostgrestClient } from "@supabase/postgrest-js";
 import { getEnv, getOptionalEnv } from "./env.ts";
 
-export type Db = SupabaseClient;
+// deno-lint-ignore no-explicit-any
+export type Db = PostgrestClient<any, "public", any>;
 
 /** Name of the secret API key created for these functions in the Supabase dashboard. */
 export const FUNCTIONS_KEY_NAME = "edge_functions_v2";
@@ -25,7 +28,8 @@ export function createDb(): Db {
     DB_SECRET_KEY: getOptionalEnv("DB_SECRET_KEY"),
     SUPABASE_SECRET_KEYS: getOptionalEnv("SUPABASE_SECRET_KEYS"),
   });
-  return createClient(getEnv("SUPABASE_URL"), key, {
-    auth: { persistSession: false, autoRefreshToken: false },
+  return new PostgrestClient(`${getEnv("SUPABASE_URL")}/rest/v1`, {
+    headers: { apikey: key, Authorization: `Bearer ${key}` },
+    fetch: (...a) => fetch(...a),
   });
 }

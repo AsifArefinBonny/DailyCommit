@@ -57,16 +57,25 @@ class Query {
     this.payload = (Array.isArray(rows) ? rows : [rows]).map((r) => ({ ...r }));
     return this;
   }
-  upsert(rows: Row | Row[], opts: { onConflict?: string } = {}) {
+  upsert(rows: Row | Row[], opts: { onConflict?: string; ignoreDuplicates?: boolean } = {}) {
     const list = Array.isArray(rows) ? rows : [rows];
     const keys = (opts.onConflict ?? "id").split(",");
+    const touched = new Set<Row>();
     for (const r of list) {
       const existing = this.db.rows(this.table).find((x) => keys.every((k) => x[k] === r[k]));
-      if (existing) Object.assign(existing, r);
-      else this.db.rows(this.table).push({ id: this.db.nextId(), ...r });
+      if (existing) {
+        if (opts.ignoreDuplicates) continue;
+        Object.assign(existing, r);
+        touched.add(existing);
+      } else {
+        const row = { id: this.db.nextId(), ...r };
+        this.db.rows(this.table).push(row);
+        touched.add(row);
+      }
     }
+    // a following .select() returns only the rows written, like PostgREST's return=representation
     this.op = "select";
-    this.filters = [() => false];
+    this.filters = [(r) => touched.has(r)];
     return this;
   }
   update(patch: Row) {

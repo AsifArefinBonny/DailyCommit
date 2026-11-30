@@ -11,30 +11,45 @@ const CANDIDATES = 12;
 const URL_RE = /https?:\/\//i;
 
 /** Pulls every active feed; stores new items (≤ 48h old) once per URL. A broken feed never stops the others. */
+const FEED_CONCURRENCY = 6;
+
 export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date } = {}) {
   const f = deps.fetch ?? fetch;
   const now = deps.now ?? new Date();
   const { data } = await db.from("news_source").select("*").eq("active", true);
+  const sources = (data ?? []) as { id: string; field: string; url: string }[];
   let added = 0, failed = 0;
-  for (const s of (data ?? []) as { id: string; field: string; url: string }[]) {
+  const one = async (s: { id: string; field: string; url: string }) => {
     try {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 10_000);
-      const res = await f(s.url, { signal: ctrl.signal, headers: { "user-agent": "DailyCommitBot/1.0 (+https://t.me/MyDailyCommitBot)" } });
-      clearTimeout(t);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const items = parseFeed((await res.text()).slice(0, 2_000_000))
-        .filter((i) => !i.publishedAt || now.getTime() - Date.parse(i.publishedAt) <= MAX_AGE_MS);
-      for (const i of items) {
-        const { data: exists } = await db.from("news_item").select("id").eq("url", i.url).maybeSingle();
-        if (exists) continue;
-        await db.from("news_item").insert({ field: s.field, source_id: s.id, url: i.url, title: i.title, text: i.text, published_at: i.publishedAt });
-        added++;
+      let body: string;
+      try {
+        const res = await f(s.url, { signal: ctrl.signal, headers: { "user-agent": "DailyCommitBot/1.0 (+https://t.me/MyDailyCommitBot)" } });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        body = (await res.text()).slice(0, 2_000_000);
+      } finally {
+        clearTimeout(t);
       }
+      const seen = new Set<string>();
+      const rows = parseFeed(body)
+        .filter((i) => !i.publishedAt || now.getTime() - Date.parse(i.publishedAt) <= MAX_AGE_MS)
+        .filter((i) => !seen.has(i.url) && seen.add(i.url))
+        .map((i) => ({ field: s.field, source_id: s.id, url: i.url, title: i.title, text: i.text, published_at: i.publishedAt }));
+      if (!rows.length) return;
+      // one round trip per feed; URLs already stored are skipped by the unique index
+      const { data: ins, error } = await db.from("news_item")
+        .upsert(rows, { onConflict: "url", ignoreDuplicates: true }).select("id");
+      if (error) throw new Error(error.message);
+      added += (ins ?? []).length;
     } catch (e) {
       failed++;
       log("warn", "news source failed", { source: s.id, error: String(e).slice(0, 200) });
     }
+  };
+  // a few feeds at a time: fast, but polite to the feed hosts
+  for (let i = 0; i < sources.length; i += FEED_CONCURRENCY) {
+    await Promise.all(sources.slice(i, i + FEED_CONCURRENCY).map(one));
   }
   return { added, failed };
 }

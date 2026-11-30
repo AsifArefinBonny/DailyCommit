@@ -152,9 +152,20 @@ async function onCallback(ctx: Ctx, user: AppUser, q: NonNullable<Update["callba
     await ctx.bot.answer(q.id, "Already answered 👍");
     return;
   }
-  await ctx.bot.answer(q.id);
+  // stop the button spinner in parallel with the real work (saves one Telegram round trip per tap)
+  const answered = ctx.bot.answer(q.id);
+  try {
+    return await route(ctx, user, q, tok, parsed.arg);
+  } finally {
+    await answered;
+  }
+}
+
+async function route(
+  ctx: Ctx, user: AppUser, q: NonNullable<Update["callback_query"]>,
+  tok: NonNullable<Awaited<ReturnType<typeof readToken>>>, a: string | undefined,
+): Promise<unknown> {
   ctx.messageId = q.message?.message_id;
-  const a = parsed.arg;
   switch (tok.action_type) {
     case "ob_fields": return onFields(ctx, user, tok, a);
     case "ob_role": return onRole(ctx, user, tok, a);
