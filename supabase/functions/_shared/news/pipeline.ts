@@ -13,13 +13,25 @@ const URL_RE = /https?:\/\//i;
 /** Pulls every active feed; stores new items (≤ 48h old) once per URL. A broken feed never stops the others. */
 const RETRY_503_MS = 2_000;
 
-export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date; retryMs?: number } = {}) {
+/** Postgres rejects NUL and lone surrogates in text/json; some feeds contain them. */
+const clean = (v: string | null | undefined) =>
+  v == null ? v : v.replace(/\u0000/g, "").replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, "");
+/** Stop starting feeds after this long, so the run ends well inside the function's time limit. */
+const FETCH_BUDGET_MS = 100_000;
+/** A host that fails this many times in a row (throttling us) is skipped for the rest of the run. */
+const HOST_MAX_FAILS = 2;
+
+export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date; retryMs?: number; budgetMs?: number; clock?: () => number } = {}) {
   const f = deps.fetch ?? fetch;
   const now = deps.now ?? new Date();
   const { data } = await db.from("news_source").select("*").eq("active", true);
-  const sources = (data ?? []) as { id: string; field: string; url: string }[];
-  let added = 0, failed = 0;
-  const one = async (s: { id: string; field: string; url: string }) => {
+  // shuffled, so a run cut short by the budget still covers different feeds each time
+  const sources = ((data ?? []) as { id: string; field: string; url: string }[])
+    .map((x) => ({ x, k: Math.random() })).sort((a, b) => a.k - b.k).map(({ x }) => x);
+  const clock = deps.clock ?? Date.now;
+  const stopAt = clock() + (deps.budgetMs ?? FETCH_BUDGET_MS);
+  let added = 0, failed = 0, skipped = 0;
+  const one = async (s: { id: string; field: string; url: string }): Promise<boolean> => {
     try {
       const ctrl = new AbortController();
       const t = setTimeout(() => ctrl.abort(), 10_000);
@@ -41,16 +53,18 @@ export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date
       const rows = parseFeed(body)
         .filter((i) => !i.publishedAt || now.getTime() - Date.parse(i.publishedAt) <= MAX_AGE_MS)
         .filter((i) => !seen.has(i.url) && seen.add(i.url))
-        .map((i) => ({ field: s.field, source_id: s.id, url: i.url, title: i.title, text: i.text, published_at: i.publishedAt }));
-      if (!rows.length) return;
+        .map((i) => ({ field: s.field, source_id: s.id, url: clean(i.url), title: clean(i.title), text: clean(i.text), published_at: i.publishedAt }));
+      if (!rows.length) return true;
       // one round trip per feed; URLs already stored are skipped by the unique index
       const { data: ins, error } = await db.from("news_item")
         .upsert(rows, { onConflict: "url", ignoreDuplicates: true }).select("id");
       if (error) throw new Error(error.message);
       added += (ins ?? []).length;
+      return true;
     } catch (e) {
       failed++;
       log("warn", "news source failed", { source: s.id, error: String(e).slice(0, 200) });
+      return false;
     }
   };
   // one feed at a time per host (Google News answers parallel requests with 503), hosts in parallel
@@ -61,9 +75,13 @@ export async function fetchNews(db: Db, deps: { fetch?: typeof fetch; now?: Date
     byHost.set(host, [...(byHost.get(host) ?? []), s]);
   }
   await Promise.all([...byHost.values()].map(async (list) => {
-    for (const s of list) await one(s);
+    let fails = 0;
+    for (const s of list) {
+      if (clock() >= stopAt || fails >= HOST_MAX_FAILS) { skipped++; continue; }
+      fails = (await one(s)) ? 0 : fails + 1;
+    }
   }));
-  return { added, failed };
+  return { added, failed, skipped };
 }
 
 interface Item { id: string; title: string; text: string; url: string; published_at: string | null }

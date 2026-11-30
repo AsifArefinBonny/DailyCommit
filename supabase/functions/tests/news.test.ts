@@ -47,7 +47,7 @@ Deno.test("fetchNews: one request at a time per host; a 503 is retried once", as
     { id: "g2", field: "qa", name: "G2", url: "https://news.test/a2", active: true },
     { id: "g3", field: "qa", name: "G3", url: "https://news.test/a3", active: true },
   ] });
-  let inFlight = 0, maxInFlight = 0, calls = 0;
+  let inFlight = 0, maxInFlight = 0, calls = 0, a1Calls = 0;
   const f = async (u: string | URL | Request) => {
     calls++;
     inFlight++;
@@ -55,13 +55,46 @@ Deno.test("fetchNews: one request at a time per host; a 503 is retried once", as
     await new Promise((r) => setTimeout(r, 5));
     inFlight--;
     // the first call to a1 is "busy"
-    if (String(u).endsWith("a1") && calls === 1) return new Response("busy", { status: 503 });
+    if (String(u).endsWith("a1") && ++a1Calls === 1) return new Response("busy", { status: 503 });
     return new Response(rss);
   };
   const r = await fetchNews(asDb(db), { fetch: f, now, retryMs: 1 });
   assertEquals(maxInFlight, 1);
   assertEquals(r.failed, 0);
   assertEquals(calls, 4);
+});
+
+Deno.test("fetchNews: a throttling host is skipped after 2 failures in a row; other hosts still run", async () => {
+  const db = new FakeDb({ news_source: [
+    ...[1, 2, 3, 4].map((i) => ({ id: `g${i}`, field: "qa", name: "G", url: `https://slow.test/${i}`, active: true })),
+    { id: "ok", field: "qa", name: "OK", url: "https://fine.test/a", active: true },
+  ] });
+  let slowCalls = 0;
+  const f = (u: string | URL | Request) => {
+    if (String(u).includes("slow.test")) { slowCalls++; return Promise.resolve(new Response("x", { status: 500 })); }
+    return Promise.resolve(new Response(rss));
+  };
+  const r = await fetchNews(asDb(db), { fetch: f, now, retryMs: 1 });
+  assertEquals(slowCalls, 2);
+  assertEquals(r.failed, 2);
+  assertEquals(r.skipped, 2);
+  assertEquals(r.added, 1);
+});
+
+Deno.test("fetchNews: stops starting feeds when the time budget is spent", async () => {
+  const db = new FakeDb({ news_source: [1, 2, 3].map((i) => ({ id: `s${i}`, field: "qa", name: "S", url: `https://one.test/${i}`, active: true })) });
+  let t = 0;
+  const f = () => { t += 60_000; return Promise.resolve(new Response(rss)); };
+  const r = await fetchNews(asDb(db), { fetch: f, now, budgetMs: 100_000, clock: () => t });
+  assertEquals(r.skipped, 1);
+});
+
+Deno.test("fetchNews: NUL characters in a feed don't fail the whole feed", async () => {
+  const db = new FakeDb({ news_source: [{ id: "s1", field: "qa", name: "S", url: "https://n.test/a", active: true }] });
+  const dirty = rss.replaceAll("</title>", "\u0000</title>");
+  const r = await fetchNews(asDb(db), { fetch: () => Promise.resolve(new Response(dirty)), now });
+  assertEquals(r.added, 1);
+  assert(!String(db.rows("news_item")[0].title).includes("\u0000"));
 });
 
 function newsDb() {
